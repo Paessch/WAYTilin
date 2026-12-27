@@ -12,8 +12,12 @@ let instalar = null;         // aviso de instalación que ofrece Android
 // Identificador de este móvil, para que un veto no se salte con otra cuenta
 const dispositivo = guardado.get('dispositivo') || Math.random().toString(36).slice(2) + Date.now().toString(36);
 guardado.set('dispositivo', dispositivo);
-let datos = null;            // lo que devuelve el servidor de la banda activa
-let tab = guardado.get('tab') || 'perfil';
+// Se abre al momento con lo último que se vio; después se actualiza
+let datos = token ? guardado.json('datos', null) : null;
+const ANTES = { story: 'recuerdos', lab: 'recuerdos' };
+let tab = ANTES[guardado.get('tab')] || guardado.get('tab') || 'inicio';
+let sub = guardado.get('sub') || 'albumes'; // sección de Recuerdos
+let vistaActual = '';
 let albumAbierto = null;
 let planAbierto = null;
 let chatVisto = '';          // último mensaje pintado
@@ -68,12 +72,17 @@ function cargando(si, mensaje) {
 }
 
 async function pedir(accion, extra, id = idScript) {
-  const r = await fetch(urlDe(id), {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ accion, dispositivo, ...extra })
-  });
-  const j = await r.json();
+  // Se distingue no llegar al servidor de que conteste otra cosa
+  let r, j;
+  try {
+    r = await fetch(urlDe(id), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ accion, dispositivo, ...extra })
+    });
+  } catch (e) { throw new Error('No se puede llegar al servidor. Revisa la implementación de Apps Script (acceso: cualquier usuario)'); }
+  try { j = await r.json(); }
+  catch (e) { throw new Error('El servidor contesta con un error. Revisa que Codigo.gs esté pegado entero y publicado como nueva versión'); }
   if (!j.ok) throw Object.assign(new Error(j.error), { codigo: j.codigo });
   return j;
 }
@@ -86,7 +95,8 @@ async function api(accion, extra) {
   }
 }
 function olvidar() {
-  dejarAvisos(); espacio = null; token = ''; datos = null; planAbierto = null; albumAbierto = null; eligiendo = null; modo = 'entrar'; tab = 'planes';
+  dejarAvisos(); espacio = null; token = ''; datos = null; planAbierto = null; albumAbierto = null; eligiendo = null; modo = 'entrar'; tab = 'inicio';
+  guardado.set('datos', ''); vistas.clear();
   guardado.set('token3', '');
   $('#modal').close(); cerrarPagina();
   try { caches.delete('lab').catch(() => {}); } catch (e) {}
@@ -96,7 +106,7 @@ function olvidar() {
 async function intentar(fn) {
   cargando(true);
   try { return await fn(); }
-  catch (e) { aviso(e instanceof TypeError ? 'No hay conexión con el servidor' : e.message); }
+  catch (e) { console.error(e); aviso(e.message); }
   finally { cargando(false); }
 }
 
@@ -105,9 +115,16 @@ async function refrescar() {
   const mia = token;
   const r = await api('estado', { sal: idScript });
   if (token !== mia) return;
-  datos = r.pendiente ? { pendiente: true } : r;
-  await pintar();
+  const nuevo = r.pendiente ? { pendiente: true } : r;
+  delete nuevo.ok;
+  const igual = JSON.stringify(nuevo) === JSON.stringify(datos);
+  datos = nuevo;
+  guardado.set('datos', r.pendiente ? '' : JSON.stringify(nuevo));
+  // Sin cambios no se repinta: así no se borra lo que se esté escribiendo
+  if (!igual || !$('#vista').childElementCount) await pintar();
 }
+// Actualizar sin el cartel de "Cargando"
+const actualizar = () => refrescar().catch(() => {});
 const accion = (nombre, extra) => intentar(async () => {
   const r = await api(nombre, extra);
   $('#modal').close();
@@ -178,12 +195,18 @@ async function subir(evento, archivos) {
     aviso('Subida completada');
   } catch (e) { aviso(e.message); }
   cargando(false);
+  $('#modal').close();
+  await intentar(refrescar);
   await intentar(pintar);
 }
 
-async function subirPrivado(accion, nombre, a) {
+async function comprobarModelo(a) {
+  if (!a.size || a.size > 40 * 1048576) throw new Error('El modelo debe ocupar menos de 40 MB');
+  if (await a.slice(0, 4).text() !== 'glTF') throw new Error('El trofeo tiene que ser un archivo .glb');
+}
+async function subirPrivado(accion, nombre, a, extra) {
   const TROZO = 5 * 1024 * 1024;
-  const { subida } = await api(accion, { nombre, total: a.size });
+  const { subida } = await api(accion, { nombre, total: a.size, ...extra });
   for (let inicio = 0; inicio < a.size; inicio += TROZO) {
     $('#cargando').textContent = `Subiendo: ${Math.round(inicio / a.size * 100)}% (no cierres la app)`;
     await api('trozo', { subida, inicio, datos: await base64(a.slice(inicio, inicio + TROZO)) });
@@ -195,14 +218,12 @@ const inicial = p => esc((p.nombre || '?')[0].toUpperCase());
 const avatar = (p, clase = '') => p.avatar
   ? `<img class="avatar ${clase}" src="${esc(p.avatar)}" alt="">`
   : `<div class="avatar ${clase}">${inicial(p)}</div>`;
-const campo = (etiqueta, nombre, valor = '', extra = '') =>
-  `<label>${etiqueta}<input name="${nombre}" value="${esc(valor)}" ${extra}></label>`;
+// Huecos para los componentes: se rellenan después de pintar
+const hueco = (pieza, clave, props = {}, clase = '') =>
+  `<div class="pz ${clase}" data-pz="${pieza}" data-clave="${esc(clave)}" data-p="${esc(JSON.stringify(props))}"></div>`;
+const campo = (label, name, value = '', attrs = {}, type = 'text', rows = 0) =>
+  hueco('campo', '', { label, name, type, rows, attrs, defaultValue: String(value ?? '') }, 'pz-campo');
 const cuando = iso => iso ? new Date(iso).toLocaleString('es-ES', { weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }) : '';
-const sello = iso => {
-  if (!iso) return '';
-  const d = new Date(iso), dos = n => String(n).padStart(2, '0');
-  return `<span class="sello" aria-hidden="true">${dos(d.getDate())} ${dos(d.getMonth() + 1)} '${dos(d.getFullYear() % 100)}</span>`;
-};
 const paraInput = iso => {
   if (!iso) return '';
   const d = new Date(iso);
@@ -215,86 +236,120 @@ const rol = e => e.tipo === 'reto' ? 'Comandante del reto' : 'Organizador de la 
 
 function modal(html) {
   const m = $('#modal');
-  m.innerHTML = `<div class="fila"><span class="crece"></span><button data-hacer="cerrar">Cerrar</button></div>${html}`;
+  m.innerHTML = `<div class="hoja-top"><button class="texto-b" data-hacer="cerrar">Cerrar</button></div>${html}`;
   if (!m.open) m.showModal();
+  montar(m);
+}
+
+// ---------- Componentes ----------
+const vistas = new Map(); // los que tienen estado se conservan al repintar
+function propsDe(pieza, clave, base) {
+  const [, id, i] = clave.split(':');
+  if (pieza === 'deslizar') return { ...base, width: Math.min(380, Math.max(220, Math.min(innerWidth, 560) - 32)), corner: 28,
+    onConfirm: () => accion('asistencia', { evento: id, respuesta: 'voy' }) };
+  if (pieza === 'interruptor') return { ...base, onChange: v => votar(id, Number(i), v) };
+  if (pieza === 'carrete') return { ...base, onListo: () => { guardado.set('desvelado_' + id, '1'); intentar(pintar); } };
+  if (pieza === 'crear') return { onPick: crear };
+  if (pieza === 'hora') return { ...base, step: '1', onChange: min => {
+    const c = $(`#modal [name=${clave.split(':')[1]}]`);
+    if (c) c.value = String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+  } };
+  return base;
+}
+function montar(raiz) {
+  if (!window.Piezas) throw new Error('Falta piezas.js: súbelo a GitHub junto a index.html');
+  for (let el of raiz.querySelectorAll('[data-pz]')) {
+    const { pz, clave, p } = el.dataset;
+    if (clave && pz !== 'hora') {
+      const guardada = vistas.get(clave);
+      if (guardada && guardada !== el) { guardada.className = el.className; guardada.dataset.p = p; el.replaceWith(guardada); el = guardada; }
+      else vistas.set(clave, el);
+    }
+    window.Piezas.poner(el, pz, propsDe(pz, clave, JSON.parse(p)));
+  }
+}
+function votar(encuesta, opcion, valor) {
+  api('votar', { encuesta, opcion, valor }).then(actualizar).catch(e => { aviso(e.message); intentar(pintar); });
 }
 
 // ---------- Pantallas ----------
 function pantallaAcceso() {
-  if (!idScript) return `<h1>WAYTilin</h1><h2>1. El servidor</h2>${formularioServidor()}<p>Después entrarás en el grupo.</p>`;
+  if (!idScript) return `<div class="acceso"><h1>WAYTilin</h1><h2>1. El servidor</h2>${formularioServidor()}<p class="suave">Después entrarás en el grupo.</p></div>`;
   const nuevo = modo === 'registrar';
-  return `<h1>WAYTilin</h1>
-    <form data-form="acceso" class="caja">
-      <h2 style="margin-top:0">${nuevo ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
-      ${nuevo ? campo('Tu nombre', 'nombre', '', 'required maxlength="40"') : ''}
-      ${campo('Usuario', 'usuario', '', 'required autocapitalize="off" autocomplete="username" pattern="[A-Za-z0-9._\\-]{3,20}"')}
-      ${campo(nuevo ? 'Contraseña (mínimo 6)' : 'Contraseña', 'password', '', `required minlength="6" type="password" autocomplete="${nuevo ? 'new' : 'current'}-password"`)}
-      ${nuevo ? campo('Clave del grupo', 'clave', '', 'required minlength="4" maxlength="60" type="password" autocomplete="off"') : ''}
+  return `<div class="acceso"><h1>WAYTilin</h1>
+    <form data-form="acceso">
+      <h2>${nuevo ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
+      ${nuevo ? campo('Tu nombre', 'nombre', '', { required: true, maxLength: 40 }) : ''}
+      ${campo('Usuario', 'usuario', '', { required: true, autoCapitalize: 'off', autoComplete: 'username', pattern: '[A-Za-z0-9._\\-]{3,20}' })}
+      ${campo(nuevo ? 'Contraseña (mínimo 6)' : 'Contraseña', 'password', '', { required: true, minLength: 6, autoComplete: nuevo ? 'new-password' : 'current-password' }, 'password')}
+      ${nuevo ? campo('Clave del grupo', 'clave', '', { required: true, minLength: 4, maxLength: 60, autoComplete: 'off' }, 'password') : ''}
       <button class="principal">${nuevo ? 'Crear cuenta' : 'Entrar'}</button>
     </form>
-    <button data-hacer="cambiarModo">${nuevo ? 'Ya tengo cuenta' : 'No tengo cuenta: crear una'}</button>
-    <button data-hacer="cambiarServidor">Cambiar servidor</button>`;
+    <button class="texto-b" data-hacer="cambiarModo">${nuevo ? 'Ya tengo cuenta' : 'No tengo cuenta: crear una'}</button>
+    <button class="texto-b suave" data-hacer="cambiarServidor">Cambiar servidor</button></div>`;
 }
 function formularioServidor() {
-  return `<form data-form="servidor" class="caja">
-    ${campo('Dirección de Apps Script (termina en /exec)', 'url', '', 'required type="url" autocapitalize="off" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec"')}
-    <p class="suave">Te la da el líder del grupo. Solo se pide una vez en este móvil.</p>
+  return `<form data-form="servidor">
+    ${campo('Dirección /exec', 'url', '', { required: true, autoCapitalize: 'off', autoComplete: 'off' }, 'url')}
+    <p class="suave">Es la dirección de Apps Script. Te la da el líder y solo se pide una vez en este móvil.</p>
     <button class="principal">Guardar</button></form>`;
 }
 function pantallaPerfil() {
   const y = datos.yo;
-  return `<h1>Perfil</h1>
-    <form data-form="perfil" class="caja">
-      <div class="fila">${avatar(y, 'grande')}<label class="crece">Cambiar avatar<input type="file" name="foto" accept="image/*"></label></div>
-      ${campo('Nombre', 'nombre', y.nombre, 'required maxlength="40"')}
-      ${campo('Apodo', 'apodo', y.apodo, 'maxlength="30"')}
+  return `<form data-form="perfil" class="bloque">
+      <div class="centro">${avatar(y, 'grande')}<label class="enlace-b">Cambiar foto<input type="file" name="foto" accept="image/*" hidden></label></div>
+      ${campo('Nombre', 'nombre', y.nombre, { required: true, maxLength: 40 })}
+      ${campo('Apodo', 'apodo', y.apodo, { maxLength: 30 })}
       <button class="principal">Guardar</button>
     </form>
     <p class="suave">Tu usuario es <b>${esc(y.usuario)}</b>.</p>
+    <details><summary>Cambiar contraseña</summary>
+      <form data-form="clave">
+        ${campo('Contraseña actual', 'actual', '', { required: true, autoComplete: 'current-password' }, 'password')}
+        ${campo('Contraseña nueva', 'nueva', '', { required: true, minLength: 6, autoComplete: 'new-password' }, 'password')}
+        <button class="principal">Cambiar contraseña</button>
+      </form></details>
     ${cajaAvisos()}
     ${instalar ? '<button class="principal" data-hacer="instalar">Instalar en este móvil</button>' : ''}
-    <button data-hacer="cambiarServidor">Cambiar servidor</button>
-    <button class="peligro" data-hacer="cerrarSesion">Cerrar sesión</button>`;
+    <button class="ancho" data-hacer="cambiarServidor">Cambiar servidor</button>
+    <button class="ancho peligro" data-hacer="cerrarSesion">Cerrar sesión</button>`;
 }
 
 function pantallaBanda() {
   const b = datos.banda, lider = soyLider(), gestor = gestiono();
-  return `<h1>Banda</h1>
-    ${b.portada ? `<div class="caja portadaGrupo"><img class="portada" src="${esc(b.portada)}" alt=""></div>` : ''}
-    <div class="caja fila">${avatar(b)}<div class="crece"><h3>${esc(b.nombre)}</h3><span class="suave">${b.miembros.length} de ${esc(b.plazas)} plazas</span>${b.descripcion ? `<div class="texto">${esc(b.descripcion)}</div>` : ''}</div>
+  const cifra = (n, t) => `<div><b>${n}</b><span>${t}</span></div>`;
+  return `<div class="ficha-grupo">${avatar(b, 'grande')}
+      <div class="cifras">${cifra(b.miembros.length, 'miembros')}${cifra(datos.eventos.length, 'planes')}${cifra((datos.trofeos || []).length, 'trofeos')}</div></div>
+    <h2 class="nombre-grupo">${esc(b.nombre)}</h2>
+    ${b.descripcion ? `<div class="texto">${esc(b.descripcion)}</div>` : ''}
+    ${b.portada ? `<img class="portada ancha" src="${esc(b.portada)}" alt="">` : ''}
+    <div class="fila botonera">
+      ${lider ? '<button data-hacer="copiarInvitacion">Copiar invitación</button><button data-hacer="copiarServidor">Copiar servidor</button>' : ''}
       ${gestor ? '<button data-hacer="editarBanda">Ajustes de entrada</button>' : ''}</div>
     ${b.pendientes.length ? '<h2>Quieren entrar</h2>' + b.pendientes.map(m => `
-      <div class="caja fila">${avatar(m)}<span class="crece">${esc(m.nombre)}</span>
-        <button data-hacer="aceptar" data-id="${esc(m.id)}">Aceptar</button><button data-hacer="rechazar" data-id="${esc(m.id)}">No</button></div>`).join('') : ''}
-    ${lider ? `<div class="caja">Para que alguien entre, envíale estas dos cosas en privado.
-      <div class="fila"><button data-hacer="copiarInvitacion">Copiar enlace de invitación</button><button data-hacer="copiarServidor">Copiar dirección del servidor</button></div></div>` : ''}
+      <div class="linea">${avatar(m)}<span class="crece">${esc(m.nombre)}</span>
+        <button class="azul" data-hacer="aceptar" data-id="${esc(m.id)}">Aceptar</button><button data-hacer="rechazar" data-id="${esc(m.id)}">No</button></div>`).join('') : ''}
     <h2>Miembros</h2>
     ${b.miembros.map(m => {
       const esGestor = b.gestores.includes(m.id), otro = m.id !== datos.yo.id;
-      return `<div class="caja fila miembro">${avatar(m)}
-      <div class="crece">${esc(m.nombre)} ${m.id === b.lider ? '<span class="etiqueta">Líder</span>' : esGestor ? '<span class="etiqueta">Gestor</span>' : ''}<div class="suave">${esc(m.apodo)}</div></div>
-      ${lider && otro ? `<button data-hacer="${esGestor ? 'quitarPermiso' : 'darPermiso'}" data-id="${esc(m.id)}">${esGestor ? 'Quitar permisos' : 'Dar permisos'}</button><button data-hacer="ceder" data-id="${esc(m.id)}">Hacer líder</button><button data-hacer="${b.controladores.includes(m.id) ? 'quitarControl' : 'darControl'}" data-id="${esc(m.id)}">${b.controladores.includes(m.id) ? 'Quitar Controlador' : 'Dar Controlador'}</button>` : ''}
-      ${gestor && otro && m.id !== b.lider && (lider || !esGestor) ? `<button class="peligro" data-hacer="expulsar" data-id="${esc(m.id)}">Expulsar y vetar</button>` : ''}
+      const acciones = (lider && otro ? `<button data-hacer="${esGestor ? 'quitarPermiso' : 'darPermiso'}" data-id="${esc(m.id)}">${esGestor ? 'Quitar permisos' : 'Dar permisos'}</button><button data-hacer="ceder" data-id="${esc(m.id)}">Hacer líder</button><button data-hacer="${b.controladores.includes(m.id) ? 'quitarControl' : 'darControl'}" data-id="${esc(m.id)}">${b.controladores.includes(m.id) ? 'Quitar Controlador' : 'Dar Controlador'}</button>` : '')
+        + (gestor && otro && m.id !== b.lider && (lider || !esGestor) ? `<button class="peligro" data-hacer="expulsar" data-id="${esc(m.id)}">Expulsar y vetar</button>` : '');
+      return `<div class="linea miembro">${avatar(m)}
+      <div class="crece"><b>${esc(m.nombre)}</b> ${m.id === b.lider ? '<span class="etiqueta">Líder</span>' : esGestor ? '<span class="etiqueta">Gestor</span>' : ''}<div class="suave">${esc(m.apodo)}</div></div>
+      ${acciones ? `<details class="mas"><summary aria-label="Opciones de ${esc(m.nombre)}">•••</summary><div class="fila">${acciones}</div></details>` : ''}
     </div>`; }).join('')}
-    ${b.vetados.length ? '<h2>Vetados</h2>' + b.vetados.map(v => `<div class="caja fila"><span class="crece">${esc(v.usuario)}</span>
+    ${b.vetados.length ? '<h2>Vetados</h2>' + b.vetados.map(v => `<div class="linea"><span class="crece">${esc(v.usuario)}</span>
       <button data-hacer="quitarVeto" data-id="${esc(v.id)}">Quitar veto</button></div>`).join('') : ''}
-    ${lider ? '' : '<button class="peligro" data-hacer="dejar">Salir del grupo</button>'}
-    ${vitrina()}`;
+    ${lider ? '' : '<button class="ancho peligro" data-hacer="dejar">Salir del grupo</button>'}`;
 }
 // ---------- Vitrina de trofeos ----------
 function vitrina() {
   const trofeos = datos.trofeos || [];
-  return `<h2>Trofeos</h2>
-    <div class="vitrina">${trofeos.map(t => `<figure class="trofeo">
+  return `<div class="vitrina">${trofeos.map(t => `<figure class="trofeo">
       <div class="hueco3d" data-trofeo="${esc(t.id)}"><span class="suave">Cargando trofeo...</span></div>
-      <figcaption class="placa">${esc(t.nombre)}<small>${esc(persona(t.autor).nombre)}</small></figcaption>
-      ${t.autor === datos.yo.id || gestiono() ? `<button class="peligro" data-hacer="borrarTrofeo" data-id="${esc(t.id)}">Quitar</button>` : ''}
-    </figure>`).join('') || '<p class="suave">La vitrina está vacía. Sube el primer trofeo.</p>'}</div>
-    <form data-form="trofeo" class="caja">
-      ${campo('Nombre del trofeo', 'nombre', '', 'required maxlength="60"')}
-      <label>Modelo 3D (.glb)<input type="file" name="modelo" accept=".glb,model/gltf-binary" required></label>
-      <button class="principal">Poner en la vitrina</button>
-    </form>`;
+      <figcaption class="placa">${esc(t.nombre)}<small>${t.ganador ? 'Ganado por ' + esc(t.ganador) : 'Puesto por ' + esc(persona(t.autor).nombre)}</small></figcaption>
+      ${t.autor === datos.yo.id || gestiono() ? `<button class="texto-b peligro" data-hacer="borrarTrofeo" data-id="${esc(t.id)}">Quitar</button>` : ''}
+    </figure>`).join('') || '<p class="suave vacio">La vitrina está vacía. Los trofeos llegan al superar retos, o puedes crear uno arriba.</p>'}</div>`;
 }
 let cargaVisor = null;
 function visor3d() {
@@ -361,14 +416,13 @@ let espacio = null;       // último dato de almacenamiento recibido
 const COLORES = [['', 'Azul'], ['verde', 'Verde'], ['rojo', 'Rojo'], ['morado', 'Morado']];
 function pantallaControlador() {
   const b = datos.banda;
-  return `<h1>Controlador</h1>
-    <h2>Almacenamiento Drive</h2>
+  return `<h2>Almacenamiento Drive</h2>
     <div id="donut"></div>
     <div id="detalle" class="caja"><p class="suave">Calculando el espacio...</p></div>
     <h2>Visualización</h2>
-    <form data-form="visual" class="caja">
+    <form data-form="visual" class="bloque">
       <div class="fila">${avatar(b, 'grande')}<label class="crece">Foto del grupo<input type="file" name="foto" accept="image/*"></label></div>
-      ${campo('Nombre', 'nombre', b.nombre, 'required maxlength="40"')}
+      ${campo('Nombre', 'nombre', b.nombre, { required: true, maxLength: 40 })}
       ${area('Descripción', 'descripcion', b.descripcion, 500, 'Quiénes sois')}
       ${b.portada ? `<div class="portadaActual"><img class="portada" src="${esc(b.portada)}" alt="Portada actual"><button type="button" data-hacer="quitarPortada">Quitar portada</button></div>` : ''}
       <label>Portada del grupo<input type="file" name="portada" accept="image/*"></label>
@@ -376,16 +430,6 @@ function pantallaControlador() {
       ${lista('Color del grupo', 'color', b.color, COLORES)}
       <button class="principal">Guardar</button>
     </form>`;
-}
-let cargaDonut = null;
-function donut() {
-  return cargaDonut || (cargaDonut = new Promise((ok, mal) => {
-    const js = document.createElement('script');
-    js.src = 'almacen.js?v=1';
-    js.onload = ok;
-    js.onerror = () => { cargaDonut = null; js.remove(); mal(new Error('No se ha podido cargar el gráfico. ¿Está subido almacen.js?')); };
-    document.head.append(js);
-  }));
 }
 const cajaDonut = document.createElement('div'); // se conserva al repintar
 function dibujarEspacio() {
@@ -411,7 +455,6 @@ function dibujarEspacio() {
 async function cargarEspacio() {
   if (!$('#donut')) return;
   try {
-    await donut();
     dibujarEspacio();
     espacio = await api('almacenamiento');
     dibujarEspacio();
@@ -427,7 +470,7 @@ const tono = () => { document.documentElement.dataset.fill = oscuro.matches ? 'd
 oscuro.addEventListener('change', tono);
 tono();
 
-const sinConexion = () => '<h1>WAYTilin</h1><p>Conectando...</p><button data-hacer="reintentar">Reintentar</button> <button data-hacer="cerrarSesion">Cerrar sesión</button> <button data-hacer="cambiarServidor">Cambiar servidor</button>';
+const sinConexion = () => '<p>Conectando...</p><button data-hacer="reintentar">Reintentar</button> <button data-hacer="cerrarSesion">Cerrar sesión</button> <button data-hacer="cambiarServidor">Cambiar servidor</button>';
 
 // ---------- Planes ----------
 const CATEGORIAS = ['Deporte', 'Ocio', 'Gastronomía', 'Naturaleza', 'Cultura', 'Aprendizaje', 'Otra'];
@@ -442,21 +485,20 @@ const fechas = e => [cuando(e.inicio), e.fin ? 'hasta ' + cuando(e.fin) : ''].fi
 const nombres = ids => ids.map(id => esc(persona(id).nombre)).join(', ');
 const numero = n => Number(n).toLocaleString('es-ES', { maximumFractionDigits: 2 });
 
-// Botones para apuntarse, iguales en la lista y en la ficha
-function botonesAsistencia(e) {
+// Para apuntarse se desliza; lo demás son botones
+function botonesAsistencia(e, lugar = 'lista') {
   if (e.terminado || e.creador === datos.yo.id) return '';
   const yo = datos.yo.id, va = e.participantes.includes(yo);
-  const tarde = e.tipo === 'reto' && e.unirseTarde === false && e.inicio && new Date(e.inicio) <= new Date();
-  const vencido = e.tipo === 'quedada' && e.limite && new Date(e.limite) <= new Date();
+  const reto = e.tipo === 'reto';
+  const tarde = reto && e.unirseTarde === false && e.inicio && new Date(e.inicio) <= new Date();
+  const vencido = !reto && e.limite && new Date(e.limite) <= new Date();
   const boton = (r, texto, activo, parado) =>
     `<button data-hacer="responder" data-id="${esc(e.id)}" data-r="${r}" class="${activo ? 'elegido' : ''}" aria-pressed="${!!activo}" ${parado ? 'disabled' : ''}>${texto}</button>`;
-  if (e.tipo === 'reto') {
-    if (va) return boton('no', 'Desapuntarme');
-    return tarde ? '<span class="suave">Ya ha empezado y no admite gente nueva</span>' : boton('voy', 'Me apunto');
-  }
-  const dudo = (e.quiza || []).includes(yo), no = (e.novan || []).includes(yo);
-  return `<span class="opciones">${boton('voy', 'Voy', va, vencido && !va)}${boton('quiza', 'Quizá', dudo, vencido && !va && !dudo)}${boton('no', 'No voy', no)}</span>`
-    + (vencido ? '<span class="suave">Plazo para apuntarse cerrado</span>' : '');
+  if (va) return `<div class="fila botonera"><span class="vas">✓ Estás dentro</span>${boton('no', reto ? 'Desapuntarme' : 'No voy')}</div>`;
+  if (tarde) return '<p class="suave">Ya ha empezado y no admite gente nueva</p>';
+  const otros = reto ? '' : `<div class="fila botonera">${boton('quiza', 'Quizá', (e.quiza || []).includes(yo), vencido)}${boton('no', 'No voy', (e.novan || []).includes(yo))}</div>`;
+  return (vencido ? '<p class="suave">Plazo para apuntarse cerrado</p>'
+    : hueco('deslizar', `${lugar}:${e.id}`, {}, 'pz-desliza')) + otros;
 }
 
 // Barra de avance
@@ -482,7 +524,7 @@ function progresoReto(e) {
   }
   if (va && !e.terminado) {
     html += `<form data-form="avance" data-id="${esc(e.id)}" class="caja">
-      <label>Mi avance total (${esc(unidad || 'cantidad')})<input name="valor" type="number" min="0" ${e.meta ? '' : 'max="100"'} step="any" inputmode="decimal" value="${valorDe(e, yo) || ''}" required></label>
+      ${campo(`Mi avance total (${unidad || 'cantidad'})`, 'valor', valorDe(e, yo) || '', { required: true, min: 0, max: e.meta ? undefined : 100, step: 'any', inputMode: 'decimal' }, 'number')}
       <button class="principal">Guardar mi avance</button></form>`;
   }
   if (grupal) html += `<div class="caja"><b>Entre todos</b>${barra(total(e.participantes), meta, unidad)}</div>`;
@@ -503,26 +545,47 @@ function progresoReto(e) {
   return html;
 }
 
+// Cada plan es una publicación: quién, foto, datos y acciones
 function tarjeta(e) {
   const reto = e.tipo === 'reto', n = e.participantes.length;
   const { meta, unidad } = metaDe(e);
-  return `<article class="caja plan ${e.tipo}">
-    ${e.portada ? `<div class="foto"><img class="portada" src="${esc(e.portada)}" alt="">${sello(e.inicio)}</div>` : ''}
-    <div class="fila"><h3 class="crece">${esc(e.nombre)}</h3><span class="etiqueta tipo">${reto ? 'Reto' : 'Quedada'}</span></div>
-    <div class="suave">${fechas(e)}</div>
-    ${reto && e.objetivo ? `<div>🎯 ${esc(e.objetivo)}</div>` : ''}
-    ${e.lugar ? `<div>📍 ${esc(e.lugar)}</div>` : ''}
-    ${!reto && e.precio ? `<div>💶 ${esc(e.precio)}</div>` : ''}
-    <div class="suave">${rol(e)}: ${esc(persona(e.creador).nombre)}. ${n} ${n === 1 ? 'persona apuntada' : 'personas apuntadas'}</div>
-    <div class="chips">${reto && e.dificultad ? `<span class="etiqueta">${esc(e.dificultad)}</span> ` : ''}${chips(e)}
-      ${e.repetir ? `<span class="etiqueta">${REPETIR[e.repetir]}</span>` : ''}</div>
-    ${reto && e.modalidad === 'grupal' ? barra(e.meta ? sumaDe(e, e.participantes) : sumaDe(e, e.participantes) / (n || 1), meta, unidad) : ''}
-    <div class="fila" style="margin-top:10px">
+  const autor = persona(e.creador);
+  return `<article class="post">
+    <header>${avatar(autor)}<div class="crece"><b>${esc(autor.nombre)}</b><div class="suave">${esc(e.lugar || rol(e))}</div></div><span class="etiqueta">${reto ? 'Reto' : 'Quedada'}</span></header>
+    ${e.portada ? `<button class="foto" data-hacer="verPlan" data-id="${esc(e.id)}"><img class="portada" data-portada="${esc(e.id)}" src="${esc(e.portada)}" alt="${esc(e.nombre)}"></button>` : ''}
+    <div class="cuerpo">
+      <h3>${esc(e.nombre)}</h3>
+      <div class="suave">${fechas(e)}</div>
+      ${reto && e.objetivo ? `<div>${esc(e.objetivo)}</div>` : ''}
+      ${!reto && e.precio ? `<div>${esc(e.precio)}</div>` : ''}
+      <div class="suave">${n} ${n === 1 ? 'persona apuntada' : 'personas apuntadas'}${e.trofeo ? ' · Con trofeo' : ''}</div>
+      <div class="chips">${reto && e.dificultad ? `<span class="etiqueta">${esc(e.dificultad)}</span> ` : ''}${chips(e)}
+        ${e.repetir ? `<span class="etiqueta">${REPETIR[e.repetir]}</span>` : ''}
+        ${e.terminado ? '<span class="etiqueta">Finalizado</span>' : ''}
+        ${reto && e.superado !== null ? `<span class="etiqueta">${e.superado ? 'Superado' : 'No superado'}</span>` : ''}</div>
+      ${reto && e.modalidad === 'grupal' ? barra(e.meta ? sumaDe(e, e.participantes) : sumaDe(e, e.participantes) / (n || 1), meta, unidad) : ''}
       ${botonesAsistencia(e)}
-      ${e.terminado ? '<span class="etiqueta">Finalizado</span>' : ''}
-      ${reto && e.superado !== null ? `<span class="etiqueta">${e.superado ? '✅ Superado' : '❌ No superado'}</span>` : ''}
-      <button data-hacer="verPlan" data-id="${esc(e.id)}">Ver ${reto ? 'reto' : 'quedada'}</button>
+      <button class="ancho" data-hacer="verPlan" data-id="${esc(e.id)}">Ver ${reto ? 'reto' : 'quedada'}</button>
     </div></article>`;
+}
+
+// ---------- El carrete ----------
+const empezado = e => !!e.inicio && new Date(e.inicio) <= new Date();
+const sinRevelar = e => !e.terminado || (e.revela && new Date(e.revela) > new Date());
+const camara = e => `<div class="fila botonera camara">
+  <label class="principal">Hacer foto<input type="file" data-subir="${esc(e.id)}" accept="image/*" capture="environment" hidden></label>
+  <label class="boton">Grabar vídeo<input type="file" data-subir="${esc(e.id)}" accept="video/*" capture="environment" hidden></label></div>`;
+const galeria = (e, texto = 'Añadir de la galería') =>
+  `<label class="boton ancho">${texto}<input type="file" data-subir="${esc(e.id)}" accept="image/*,video/*" multiple hidden></label>`;
+const cuantas = n => n === 1 ? '1 recuerdo guardado' : (n || 0) + ' recuerdos guardados';
+function carrete(e) {
+  const va = e.participantes.includes(datos.yo.id);
+  let dentro;
+  if (!e.terminado && !empezado(e)) dentro = '<p class="suave">Se abre cuando empiece. Nadie verá las fotos hasta la mañana siguiente.</p>';
+  else if (!e.terminado) dentro = `<p>${cuantas(e.nFotos)}. Nadie los ve hasta la mañana siguiente.</p>${va ? camara(e) : '<p class="suave">Apúntate para hacer fotos.</p>'}`;
+  else if (sinRevelar(e)) dentro = `<p>${cuantas(e.nFotos)}. Se revela el ${esc(cuando(e.revela))}.</p>${galeria(e)}`;
+  else dentro = `<button class="principal" data-hacer="irAlbum" data-id="${esc(e.id)}">Ver el álbum</button>`;
+  return `<h2>Carrete</h2><div class="carrete">${dentro}</div>`;
 }
 
 // Ficha completa de un plan
@@ -547,20 +610,21 @@ function fichaPlan(e) {
       actividades.length ? `<div class="dato"><b>Plan del día</b><ol>${actividades.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : '',
       dato('Requisitos para asistir', e.requisitos), dato('Si llueve o surge un imprevisto', e.planB),
       dato('Apuntarse antes del', cuando(e.limite)), dato('Se repite', REPETIR[e.repetir])];
-  return `<button data-hacer="volverPlanes">← Planes</button>
-    <article class="caja plan ${e.tipo}">
-      ${e.portada ? `<div class="foto"><img class="portada" src="${esc(e.portada)}" alt="">${sello(e.inicio)}</div>` : ''}
-      <div class="fila"><h1 class="crece">${esc(e.nombre)}</h1><span class="etiqueta tipo">${reto ? 'Reto' : 'Quedada'}</span></div>
+  return `<article class="detalle">
+      ${e.portada ? `<img class="portada" style="view-transition-name:portada" src="${esc(e.portada)}" alt="">` : ''}
+      <div class="fila"><h1 class="crece">${esc(e.nombre)}</h1><span class="etiqueta">${reto ? 'Reto' : 'Quedada'}</span></div>
       <div class="chips">${chips(e)}</div>
       <div class="suave">${fechas(e)}</div>
       ${e.lugar ? `<div>📍 ${enlace(mapaUrl(e.lugar), esc(e.lugar))}</div>` : ''}
       ${e.descripcion ? `<p class="texto">${esc(e.descripcion)}</p>` : ''}
       <div>${rol(e)}: <b>${esc(persona(e.creador).nombre)}</b></div>
       ${wa ? `<div>${enlace('https://wa.me/' + wa, 'Escribir por WhatsApp')} o ${enlace('tel:' + telefono, 'llamar')}</div>` : ''}
-      <div class="fila" style="margin-top:10px">${botonesAsistencia(e)}
-        ${e.terminado ? '<span class="etiqueta">Finalizado</span>' : ''}
-        ${reto && e.superado !== null ? `<span class="etiqueta">${e.superado ? '✅ Superado' : '❌ No superado'}</span>` : ''}</div>
+      ${e.trofeo ? `<div>Trofeo en juego: <b>${esc(e.trofeo)}</b></div>` : ''}
+      <div class="chips">${e.terminado ? '<span class="etiqueta">Finalizado</span>' : ''}
+        ${reto && e.superado !== null ? `<span class="etiqueta">${e.superado ? 'Superado' : 'No superado'}</span>` : ''}</div>
+      ${botonesAsistencia(e, 'ficha')}
     </article>
+    ${carrete(e)}
     ${cuerpo.some(Boolean) ? `<div class="caja">${cuerpo.join('')}</div>` : ''}
     ${reto ? progresoReto(e) : ''}
     <h2>${reto ? 'Participantes' : 'Asistentes'}</h2>
@@ -582,66 +646,158 @@ function pantallaPlanes() {
   const orden = (a, b) => (a.inicio || '9').localeCompare(b.inicio || '9');
   const pendientes = datos.eventos.filter(e => !e.terminado).sort(orden);
   const hechos = datos.eventos.filter(e => e.terminado).sort(orden).reverse();
-  return `<h1>Planes</h1>
-    <button class="principal" data-hacer="nuevo">+ Crear</button>
-    ${pendientes.map(tarjeta).join('') || '<p class="suave">No hay nada pendiente.</p>'}
-    ${hechos.length ? '<h2>Finalizados</h2>' + hechos.map(tarjeta).join('') : ''}`;
+  const encuestas = (datos.encuestas || []).slice().reverse();
+  return `<div class="fila botonera"><button class="azul crece" data-hacer="nuevo">Nuevo plan</button><button class="crece" data-hacer="nuevaEncuesta">Nueva encuesta</button></div>
+    ${encuestas.length ? '<h2>Encuestas</h2>' + encuestas.map(q => encuesta(q, 'planes')).join('') : ''}
+    ${pendientes.map(tarjeta).join('') || '<p class="suave vacio">No hay nada pendiente. Crea el próximo plan.</p>'}
+    ${hechos.length ? '<h2>Finalizados</h2>' + hechos.map(e => `<button class="linea ancho" data-hacer="verPlan" data-id="${esc(e.id)}">
+      ${e.portada ? `<img class="mini" data-portada="${esc(e.id)}" src="${esc(e.portada)}" alt="">` : '<span class="mini"></span>'}
+      <span class="crece"><b>${esc(e.nombre)}</b><span class="suave">${esc(cuando(e.inicio))}</span></span></button>`).join('') : ''}`;
+}
+
+// ---------- Encuestas ----------
+function encuesta(q, lugar) {
+  const votos = Object.entries(q.votos || {});
+  const total = votos.filter(v => v[1].length).length;
+  return `<section class="encuesta">
+    <div class="fila"><h3 class="crece">${esc(q.pregunta)}</h3>${q.autor === datos.yo.id || gestiono() ? `<button class="texto-b peligro" data-hacer="borrarEncuesta" data-id="${esc(q.id)}">Borrar</button>` : ''}</div>
+    <div class="suave">${esc(persona(q.autor).nombre)} · ${total} ${total === 1 ? 'voto' : 'votos'}</div>
+    ${q.opciones.map((o, i) => {
+      const quien = votos.filter(v => v[1].includes(i)).map(v => v[0]);
+      return `<div class="voto"><div class="crece"><div class="fila"><span class="crece">${esc(o)}</span><b>${quien.length}</b></div>
+        <div class="barra"><span style="width:${total ? quien.length / total * 100 : 0}%"></span></div>
+        <div class="suave">${nombres(quien)}</div></div>
+        ${hueco('interruptor', `${lugar}:${q.id}:${i}`, { valor: quien.includes(datos.yo.id), etiqueta: o }, 'pz-voto')}</div>`;
+    }).join('')}</section>`;
+}
+function formularioEncuesta() {
+  modal(`<h2>Nueva encuesta</h2><form data-form="encuesta">
+    ${campo('Pregunta', 'pregunta', '', { required: true, maxLength: 120 })}
+    ${campo('Opción 1', 'o1', '', { required: true, maxLength: 60 })}
+    ${campo('Opción 2', 'o2', '', { required: true, maxLength: 60 })}
+    ${[3, 4, 5, 6].map(i => campo(`Opción ${i} (si quieres)`, 'o' + i, '', { maxLength: 60 })).join('')}
+    <p class="suave">Cada persona puede marcar varias.</p>
+    <button class="principal">Publicar encuesta</button></form>`);
+}
+
+// ---------- Inicio ----------
+function actividad() {
+  const cosas = [
+    ...datos.eventos.filter(e => e.creado).map(e => ({ f: e.creado, q: e.creador, t: `creó ${e.tipo === 'reto' ? 'el reto' : 'la quedada'} ${e.nombre}` })),
+    ...(datos.trofeos || []).map(x => ({ f: x.fecha, q: x.autor, t: x.ganador ? `${x.nombre}: ganado por ${x.ganador}` : `puso el trofeo ${x.nombre}`, solo: !!x.ganador })),
+    ...datos.lab.map(x => ({ f: x.fecha, q: x.autor, t: `añadió ${x.nombre} al Lab` }))
+  ].sort((a, b) => String(b.f).localeCompare(String(a.f))).slice(0, 6);
+  return cosas.length ? '<h2>Lo último</h2>' + cosas.map(c => `<div class="linea">${avatar(persona(c.q))}<div class="crece">
+    ${c.solo ? '' : `<b>${esc(persona(c.q).nombre)}</b> `}${esc(c.t)}<div class="suave">${esc(cuando(c.f))}</div></div></div>`).join('') : '';
+}
+// Planes de hace un año (o más), con dos días de margen
+function talDia() {
+  const hoy = new Date();
+  return datos.eventos.filter(e => {
+    if (!e.inicio || !e.nFotos || sinRevelar(e)) return false;
+    const d = new Date(e.inicio);
+    if (d.getFullYear() >= hoy.getFullYear()) return false;
+    const este = new Date(hoy.getFullYear(), d.getMonth(), d.getDate());
+    return Math.abs(este - new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) <= 2 * 86400000;
+  });
+}
+const miniaturaDrive = (id, ancho = 400) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${ancho}`;
+async function pantallaInicio() {
+  const ahora = Date.now();
+  const proximos = datos.eventos.filter(e => !e.terminado).sort((a, b) => (a.inicio || '9').localeCompare(b.inicio || '9'));
+  const abiertos = proximos.filter(e => empezado(e) && e.participantes.includes(datos.yo.id));
+  const revelados = datos.eventos.filter(e => e.terminado && e.nFotos && e.revela && !sinRevelar(e) && ahora - new Date(e.revela) < 3 * 86400000);
+  const siguiente = proximos.find(e => !abiertos.includes(e));
+  let recuerdos = '';
+  for (const e of talDia().slice(0, 2)) {
+    try {
+      const a = await api('album', { evento: e.id });
+      if (a.archivos.length) recuerdos += `<button class="taldia" data-hacer="irAlbum" data-id="${esc(e.id)}">
+        <span><b>${esc(e.nombre)}</b> <span class="suave">${new Date(e.inicio).getFullYear()}</span></span>
+        <span class="tira">${a.archivos.slice(0, 3).map(f => `<img referrerpolicy="no-referrer" src="${miniaturaDrive(f.id)}" alt="">`).join('')}</span></button>`;
+    } catch (x) {}
+  }
+  const encuestas = (datos.encuestas || []).slice(-3).reverse();
+  return `<div class="historias">
+      <button data-hacer="nuevo"><span class="aro mas-plan">+</span><small>Crear</small></button>
+      ${proximos.map(e => `<button data-hacer="verPlan" data-id="${esc(e.id)}"><span class="aro">${e.portada ? `<img data-portada="${esc(e.id)}" src="${esc(e.portada)}" alt="">` : `<span>${esc(e.nombre[0].toUpperCase())}</span>`}</span><small>${esc(e.nombre)}</small></button>`).join('')}
+    </div>
+    ${abiertos.map(e => `<div class="destacado"><b>Carrete abierto: ${esc(e.nombre)}</b><div class="suave">${cuantas(e.nFotos)}. Se revela mañana.</div>${camara(e)}</div>`).join('')}
+    ${revelados.map(e => `<div class="destacado"><b>El carrete está revelado</b><div class="suave">${esc(e.nombre)}</div><button class="principal" data-hacer="irAlbum" data-id="${esc(e.id)}">Descubrir las fotos</button></div>`).join('')}
+    ${siguiente ? '<h2>Próximo plan</h2>' + tarjeta(siguiente) : abiertos.length || revelados.length ? '' : '<p class="suave vacio">No hay planes a la vista. Pulsa Crear.</p>'}
+    ${encuestas.length ? '<h2>Encuestas</h2>' + encuestas.map(q => encuesta(q, 'inicio')).join('') : ''}
+    ${recuerdos ? '<h2>Tal día como hoy</h2>' + recuerdos : ''}
+    ${actividad()}`;
 }
 
 const area = (etiqueta, nombre, valor, max, ayuda = '', filas = 2) =>
-  `<label>${etiqueta}<textarea name="${nombre}" rows="${filas}" maxlength="${max}" placeholder="${esc(ayuda)}">${esc(valor)}</textarea></label>`;
+  campo(etiqueta, nombre, valor, { maxLength: max }, 'text', filas) + (ayuda ? `<p class="pista">${esc(ayuda)}</p>` : '');
 const lista = (etiqueta, nombre, valor, opciones) => `<label>${etiqueta}<select name="${nombre}">${opciones.map(([v, t]) =>
   `<option value="${esc(v)}" ${String(valor || '') === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
 const casilla = (texto, nombre, marcada) => `<label class="casilla"><input type="checkbox" name="${nombre}" ${marcada ? 'checked' : ''}>${texto}</label>`;
 
-// Lo importante arriba; lo demás, en "Más opciones". Cambia según el tipo
+const dos = n => String(n).padStart(2, '0');
+// Día y hora por separado: en las quedadas la hora se elige deslizando
+function momento(titulo, fechaNombre, horaNombre, iso, porDefecto) {
+  const d = iso ? new Date(iso) : null;
+  const dia = d ? `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}` : '';
+  const min = d ? d.getHours() * 60 + d.getMinutes() : porDefecto;
+  const hora = `${dos(Math.floor(min / 60))}:${dos(min % 60)}`;
+  return `<label>${titulo}<input type="date" name="${fechaNombre}" value="${dia}"></label>
+    <div class="solo-quedada">${hueco('hora', 'hora:' + horaNombre, { start: min }, 'pz-hora')}<input type="hidden" name="${horaNombre}" value="${hora}"></div>
+    <label class="solo-reto">Hora<input type="time" name="${horaNombre}Reto" value="${hora}"></label>`;
+}
+
+// Arriba solo el nombre y la fecha; lo demás, en "Más opciones". Cambia según el tipo
 function formularioEvento(e = { tipo: 'quedada' }) {
   const reto = e.tipo === 'reto';
   modal(`<h2>${e.id ? 'Editar plan' : 'Nuevo plan'}</h2>
     <form data-form="evento" data-id="${esc(e.id || '')}" class="${e.tipo}">
-      <div class="opciones tipos" role="radiogroup" aria-label="Tipo de plan">
+      <div class="tipos" role="radiogroup" aria-label="Tipo de plan">
         <label><input type="radio" name="tipo" value="quedada" ${reto ? '' : 'checked'}><span>Quedada</span></label>
         <label><input type="radio" name="tipo" value="reto" ${reto ? 'checked' : ''}><span>Reto</span></label>
       </div>
-      ${campo('Nombre (obligatorio)', 'nombre', e.nombre, 'required maxlength="60"')}
-      <div class="solo-reto">
-        ${campo('Objetivo del reto', 'objetivo', e.objetivo, 'maxlength="200" placeholder="Correr 5 km, leer un libro..."')}
-        <div class="par">${campo('Meta (cantidad)', 'meta', e.meta || '', 'type="number" min="0" step="any" inputmode="decimal" placeholder="100"')}
-        ${campo('Unidad', 'unidad', e.unidad, 'maxlength="20" placeholder="flexiones"')}</div>
-      </div>
-      ${campo('Fecha y hora', 'inicio', paraInput(e.inicio), 'type="datetime-local"')}
-      ${campo('Hora de finalización', 'fin', paraInput(e.fin), 'type="datetime-local"')}
-      ${campo('Localización', 'lugar', e.lugar, 'maxlength="120"')}
-      ${area('Descripción', 'descripcion', e.descripcion, 1000, 'Qué se va a hacer', 3)}
-      <label>Portada<input type="file" name="portada" accept="image/*"></label>
-      <details>
+      ${campo('Nombre', 'nombre', e.nombre, { required: true, maxLength: 60 })}
+      ${momento('Fecha', 'fecha', 'hora', e.inicio, 18 * 60)}
+      <details ${e.id ? 'open' : ''}>
         <summary>Más opciones</summary>
+        <div class="solo-reto">
+          ${campo('Objetivo del reto', 'objetivo', e.objetivo, { maxLength: 200 })}
+          <div class="par">${campo('Meta (cantidad)', 'meta', e.meta || '', { min: 0, step: 'any', inputMode: 'decimal' }, 'number')}
+          ${campo('Unidad', 'unidad', e.unidad, { maxLength: 20 })}</div>
+          <label>Trofeo en 3D para quien lo supere (.glb)${e.trofeo ? `: ahora "${esc(e.trofeo)}"` : ''}<input type="file" name="modelo" accept=".glb,model/gltf-binary"></label>
+          ${campo('Nombre del trofeo', 'trofeoNombre', '', { maxLength: 60 })}
+        </div>
+        ${momento('Día en que termina (opcional)', 'fechaFin', 'horaFin', e.fin, 23 * 60)}
+        ${campo('Localización', 'lugar', e.lugar, { maxLength: 120 })}
+        ${area('Descripción', 'descripcion', e.descripcion, 1000, '', 3)}
+        <label>Portada<input type="file" name="portada" accept="image/*"></label>
         ${lista('Categoría', 'categoria', e.categoria, [['', 'Sin categoría'], ...CATEGORIAS.map(c => [c, c])])}
-        ${campo('Etiquetas (separadas por comas)', 'etiquetas', (e.etiquetas || []).join(', '), 'maxlength="200"')}
+        ${campo('Etiquetas (con comas)', 'etiquetas', (e.etiquetas || []).join(', '), { maxLength: 200 })}
         <div class="fila sugerencias">${SUGERENCIAS.map(t => `<button type="button" data-hacer="sugerir" data-id="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>
         <div class="solo-reto">
-          ${campo('Condición para superarlo', 'requisito', e.requisito, 'maxlength="200" placeholder="Sin parar, antes del domingo..."')}
+          ${campo('Condición para superarlo', 'requisito', e.requisito, { maxLength: 200 })}
           ${lista('Modalidad', 'modalidad', e.modalidad, Object.entries(MODALIDAD))}
-          ${campo('Nombres de los equipos (si es por equipos)', 'equipos', (e.equipos || []).join(', '), 'maxlength="200" placeholder="Equipo A, Equipo B"')}
+          ${campo('Equipos (con comas)', 'equipos', (e.equipos || []).join(', '), { maxLength: 200 })}
           ${lista('Dificultad', 'dificultad', e.dificultad, [['', 'Sin indicar'], ['Fácil', 'Fácil'], ['Intermedio', 'Intermedio'], ['Difícil', 'Difícil']])}
           ${area('Material necesario', 'material', e.material, 500)}
           ${casilla('Mostrar clasificación', 'ranking', e.ranking)}
           ${casilla('Se puede apuntar gente cuando ya ha empezado', 'unirseTarde', e.unirseTarde !== false)}
         </div>
         <div class="solo-quedada">
-          ${campo('Punto de encuentro exacto', 'punto', e.punto, 'maxlength="150" placeholder="Puerta principal del parque"')}
-          <button type="button" data-hacer="marcar">${e.mapa ? 'Cambiar marcador del mapa' : 'Marcar en el mapa'}</button>
+          ${campo('Punto de encuentro', 'punto', e.punto, { maxLength: 150 })}
+          <button type="button" class="ancho" data-hacer="marcar">${e.mapa ? 'Cambiar marcador del mapa' : 'Marcar en el mapa'}</button>
           <input type="hidden" name="mapa" value="${e.mapa ? esc(e.mapa.lat + ',' + e.mapa.lng) : ''}">
           <div id="zonaMapa" hidden><div class="mapa" id="mapaForm"></div>
-            <div class="fila"><button type="button" data-hacer="miSitio">Usar mi ubicación</button><button type="button" data-hacer="sinMarcador">Quitar marcador</button></div></div>
-          ${campo('Precio aproximado', 'precio', e.precio, 'maxlength="60" placeholder="Gratis, o 10 € por persona"')}
-          ${area('Qué hay que llevar', 'llevar', e.llevar, 500, 'Ropa, comida, bebida, dinero...')}
-          ${area('Actividades o itinerario (una por línea)', 'actividades', e.actividades, 1500, '18:00 Cervezas\n20:00 Cena', 3)}
-          ${area('Requisitos para asistir', 'requisitos', e.requisitos, 500, 'Edad mínima, acompañantes, mascotas...')}
-          ${campo('Fecha límite para apuntarse', 'limite', paraInput(e.limite), 'type="datetime-local"')}
+            <div class="fila botonera"><button type="button" data-hacer="miSitio">Usar mi ubicación</button><button type="button" data-hacer="sinMarcador">Quitar marcador</button></div></div>
+          ${campo('Precio aproximado', 'precio', e.precio, { maxLength: 60 })}
+          ${area('Qué hay que llevar', 'llevar', e.llevar, 500)}
+          ${area('Itinerario', 'actividades', e.actividades, 1500, 'Una actividad por línea', 3)}
+          ${area('Requisitos para asistir', 'requisitos', e.requisitos, 500)}
+          <label>Fecha límite para apuntarse<input type="datetime-local" name="limite" value="${paraInput(e.limite)}"></label>
           ${lista('Se repite', 'repetir', e.repetir, [['', 'No se repite'], ...Object.entries(REPETIR)])}
-          ${campo('Tu teléfono de contacto (lo verá el grupo)', 'contacto', e.contacto, 'type="tel" maxlength="30"')}
-          ${area('Plan alternativo', 'planB', e.planB, 500, 'Si llueve, nos vamos a...')}
+          ${campo('Teléfono (lo verá el grupo)', 'contacto', e.contacto, { maxLength: 30 }, 'tel')}
+          ${area('Plan alternativo', 'planB', e.planB, 500)}
         </div>
         ${casilla('Quien no participe también puede ver las fotos', 'visibleTodos', e.visibleTodos)}
       </details>
@@ -770,40 +926,68 @@ function irAPlan(id) {
   if (!id) return;
   tab = 'planes'; planAbierto = id;
   $('#modal').close(); cerrarPagina();
-  intentar(refrescar);
+  intentar(pintar); actualizar();
 }
 navigator.serviceWorker?.addEventListener('message', ev => irAPlan(ev.data?.plan));
 
-async function pantallaStory() {
+const SECCIONES = [['albumes', 'Álbumes'], ['trofeos', 'Trofeos'], ['lab', 'Lab']];
+async function pantallaRecuerdos() {
   const hechos = datos.eventos.filter(e => e.terminado).sort((a, b) => (b.inicio || '').localeCompare(a.inicio || ''));
   const e = hechos.find(x => x.id === albumAbierto);
-  if (!e) {
-    return `<h1>Storyline</h1>` + (hechos.length ? `<div class="estanteria">${hechos.map(x => `<button class="polaroid" data-hacer="album" data-id="${esc(x.id)}">
-      <div class="foto">${x.portada ? `<img class="portada" src="${esc(x.portada)}" alt="">` : '<div class="portada hueco"></div>'}${sello(x.inicio)}</div>
-      <h3>${esc(x.nombre)}</h3></button>`).join('')}</div>`
-      : '<p class="suave">Cuando finalice un reto o una quedada, aparecerá aquí.</p>');
-  }
+  if (e) return pantallaAlbum(e);
+  const cuerpo = sub === 'trofeos' ? vitrina() : sub === 'lab' ? pantallaLab()
+    : hechos.length ? `<div class="perfil-rejilla">${hechos.map(x => `<button data-hacer="album" data-id="${esc(x.id)}">
+        ${x.portada ? `<img src="${esc(x.portada)}" alt="">` : x.foto ? `<img referrerpolicy="no-referrer" src="${miniaturaDrive(x.foto)}" alt="">` : ''}
+        <span class="pie">${esc(x.nombre)}${sinRevelar(x) ? '<small>Sin revelar</small>' : ''}</span></button>`).join('')}</div>`
+      : '<p class="suave vacio">Cuando finalice un reto o una quedada, su álbum aparecerá aquí.</p>';
+  return `<div class="pestanitas" role="tablist">${SECCIONES.map(([k, n]) =>
+      `<button role="tab" aria-selected="${sub === k}" data-hacer="seccion" data-id="${k}">${n}</button>`).join('')}</div>
+    <div class="crear">${hueco('crear', 'crear', {}, 'pz-crear')}</div>
+    ${cuerpo}`;
+}
+async function pantallaAlbum(e) {
   const a = await api('album', { evento: e.id });
   const participe = e.participantes.includes(datos.yo.id);
   const organizo = e.creador === datos.yo.id || soyLider();
+  const cabeza = `<h1>${esc(e.nombre)}</h1><p class="suave">${rol(e)}: ${esc(persona(e.creador).nombre)}</p>`;
+  const borrarTodo = organizo ? `<details><summary>Borrar el álbum entero</summary><div class="fila botonera">
+      <button data-hacer="papelera" data-id="${esc(e.id)}">Mover a la papelera</button>
+      <button class="peligro" data-hacer="destruir" data-id="${esc(e.id)}">Borrar para siempre</button></div></details>` : '';
+  if (a.oculto) return `${cabeza}<div class="destacado centro"><b>El carrete aún no está revelado</b>
+      <p>${cuantas(a.total)}. Se revela el ${esc(cuando(e.revela))}.</p></div>${galeria(e)}${borrarTodo}`;
+  if (a.archivos.length && !guardado.get('desvelado_' + e.id)) {
+    return `${cabeza}<div class="centro">${hueco('carrete', 'carrete:' + e.id, { src: miniaturaDrive(a.archivos[0].id, 600) }, 'pz-carrete')}
+      <p class="suave">${cuantas(a.total || a.archivos.length)}</p></div>`;
+  }
   const n = eligiendo ? eligiendo.size : 0;
-  return `<button data-hacer="volver">← Volver</button><h1>${esc(e.nombre)}</h1>
-    <p class="suave">${rol(e)}: ${esc(persona(e.creador).nombre)}</p>
+  return `${cabeza}
     ${!a.permitido ? '<p>Este álbum es de los participantes: solo ves lo que subas tú.</p>' : ''}
-    <label class="caja">Añadir fotos y vídeos<input type="file" data-subir="${esc(e.id)}" accept="image/*,video/*" multiple></label>
-    ${(participe || organizo) && a.archivos.length ? `<div class="fila" style="margin-bottom:10px">
+    ${a.archivos.length > 1 ? `<div class="centro">${hueco('baraja', 'baraja:' + e.id, { cards: a.archivos.slice(0, 20).map(f => ({ id: f.id, title: (f.video ? '▶ ' : '') + f.autorNombre, src: miniaturaDrive(f.id, 600) })) }, 'pz-baraja')}</div>` : ''}
+    ${galeria(e, 'Añadir fotos y vídeos')}
+    ${(participe || organizo) && a.archivos.length ? `<div class="fila botonera">
       <button data-hacer="elegir">${eligiendo ? 'Cancelar selección' : 'Seleccionar'}</button>
       ${eligiendo ? `<button data-hacer="todo">Todo</button>
-        ${participe ? `<button data-hacer="descargar" ${n ? '' : 'disabled'}>Descargar (${n})</button>` : ''}
+        ${participe ? `<button class="azul" data-hacer="descargar" ${n ? '' : 'disabled'}>Descargar (${n})</button>` : ''}
         ${organizo ? `<button data-hacer="selPapelera" ${n ? '' : 'disabled'}>A la papelera</button><button class="peligro" data-hacer="selDestruir" ${n ? '' : 'disabled'}>Borrar para siempre</button>` : ''}` : ''}
     </div>` : ''}
     <div class="rejilla">${a.archivos.map(f => `<button class="${eligiendo?.has(f.id) ? 'sel' : ''}" data-hacer="ver" data-id="${esc(f.id)}" data-bytes="${esc(f.bytes)}" data-nombre="${esc(f.autorNombre)}">
-      <img loading="lazy" referrerpolicy="no-referrer" src="https://drive.google.com/thumbnail?id=${encodeURIComponent(f.id)}&sz=w400" alt="${f.video ? 'Vídeo' : 'Foto'}">
+      <img loading="lazy" referrerpolicy="no-referrer" src="${miniaturaDrive(f.id)}" alt="${f.video ? 'Vídeo' : 'Foto'}">
       ${f.video ? '<span>▶</span>' : ''}</button>`).join('')}</div>
-    ${a.permitido && !a.archivos.length ? '<p class="suave">Aún no hay recuerdos.</p>' : ''}
-    ${organizo ? `<h2>Borrar el álbum entero</h2>
-      <button data-hacer="papelera" data-id="${esc(e.id)}">Mover a la papelera</button>
-      <button class="peligro" data-hacer="destruir" data-id="${esc(e.id)}">Borrar para siempre</button>` : ''}`;
+    ${a.permitido && !a.archivos.length ? '<p class="suave vacio">Aún no hay recuerdos.</p>' : ''}
+    ${borrarTodo}`;
+}
+// Lo que abre el botón "Crear" de Recuerdos
+function crear(cual) {
+  if (cual === 'trofeo') return modal(`<h2>Nuevo trofeo</h2><form data-form="trofeo">
+    ${campo('Nombre del trofeo', 'nombre', '', { required: true, maxLength: 60 })}
+    <label>Modelo 3D (.glb)<input type="file" name="modelo" accept=".glb,model/gltf-binary" required></label>
+    <button class="principal">Poner en la vitrina</button></form>`);
+  if (cual === 'lab') return modal(`<h2>Nuevo archivo del Lab</h2><form data-form="lab">
+    ${campo('Nombre', 'nombre', '', { required: true, maxLength: 60 })}
+    <label>Archivo HTML<input type="file" name="archivo" accept=".html,.htm,text/html" required></label>
+    <button class="principal">Añadir</button></form>`);
+  const donde = datos.eventos.filter(e => e.terminado || (empezado(e) && e.participantes.includes(datos.yo.id)));
+  modal(`<h2>¿A qué plan?</h2>${donde.map(e => galeria(e, esc(e.nombre))).join('') || '<p class="suave">Todavía no hay ningún plan empezado.</p>'}`);
 }
 
 // Descarga por trozos a través del script, para poder guardar en la galería
@@ -834,46 +1018,77 @@ async function descargar(ids) {
 }
 
 function pantallaLab() {
-  return `<h1>Lab</h1>
-    <form data-form="lab" class="caja">
-      ${campo('Nombre', 'nombre', '', 'required maxlength="60"')}
-      <label>Archivo HTML<input type="file" name="archivo" accept=".html,.htm,text/html" required></label>
-      <button class="principal">Añadir</button>
-    </form>
-    ${datos.lab.slice().reverse().map(l => `<div class="caja fila">
-      <div class="crece"><h3>${esc(l.nombre)}</h3><span class="suave">${esc(persona(l.autor).nombre)}</span></div>
-      <button data-hacer="abrirLab" data-id="${esc(l.id)}">Abrir</button>
-      ${l.autor === datos.yo.id || gestiono() ? `<button class="peligro" data-hacer="borrarLab" data-id="${esc(l.id)}">Borrar</button>` : ''}
-    </div>`).join('') || '<p class="suave">Todavía no hay nada.</p>'}`;
+  return datos.lab.slice().reverse().map(l => `<div class="linea">
+      <div class="crece"><b>${esc(l.nombre)}</b><div class="suave">${esc(persona(l.autor).nombre)}</div></div>
+      <button class="azul" data-hacer="abrirLab" data-id="${esc(l.id)}">Abrir</button>
+      ${l.autor === datos.yo.id || gestiono() ? `<button class="texto-b peligro" data-hacer="borrarLab" data-id="${esc(l.id)}">Borrar</button>` : ''}
+    </div>`).join('') || '<p class="suave vacio">El Lab está vacío. Añade un archivo con Crear.</p>';
 }
 
-let turno = 0;
+const TITULOS = { inicio: 'WAYTilin', planes: 'Planes', recuerdos: 'Recuerdos', banda: 'Banda', perfil: 'Perfil', control: 'Controlador' };
+const PRINCIPALES = ['inicio', 'planes', 'recuerdos', 'banda'];
+const ENGRANAJE = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
+function cabecera() {
+  const dentro = !PRINCIPALES.includes(tab) ? 'volverSeccion' : planAbierto && tab === 'planes' ? 'volverPlanes' : albumAbierto && tab === 'recuerdos' ? 'volver' : '';
+  return `<header class="arriba">
+    ${dentro ? `<button class="icono" data-hacer="${dentro}" aria-label="Volver">‹</button>` : ''}
+    <span class="titulo crece ${tab === 'inicio' ? 'marca' : ''}">${TITULOS[tab]}</span>
+    ${datos.banda.controla && tab !== 'control' ? `<button class="icono" data-hacer="irControl" aria-label="Controlador">${ENGRANAJE}</button>` : ''}
+    ${tab !== 'perfil' ? `<button class="icono" data-hacer="irPerfil" aria-label="Perfil">${avatar(datos.yo, 'peq')}</button>` : ''}
+  </header>`;
+}
+const calma = matchMedia('(prefers-reduced-motion: reduce)');
+let turno = 0, ultimaPrincipal = 'inicio';
 async function pintar() {
   const mio = ++turno;
-  const dentro = !!(token && !datos?.pendiente);
-  $('#menu').hidden = !dentro;
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('activa', b.dataset.tab === tab));
+  const dentro = !!(token && datos && !datos.pendiente);
   // Color del grupo y pestaña del Controlador según el permiso
   if (datos?.banda) guardado.set('color', datos.banda.color);
   document.documentElement.dataset.color = guardado.get('color');
-  $('#menu [data-tab=control]').hidden = !datos?.banda?.controla;
   if (tab === 'control' && datos?.banda && !datos.banda.controla) tab = 'banda';
-  const pantallas = { control: pantallaControlador, perfil: pantallaPerfil, banda: pantallaBanda, planes: pantallaPlanes, story: pantallaStory, lab: pantallaLab };
+  if (!TITULOS[tab]) tab = 'inicio';
+  if (PRINCIPALES.includes(tab)) ultimaPrincipal = tab;
+  const pantallas = { inicio: pantallaInicio, control: pantallaControlador, perfil: pantallaPerfil, banda: pantallaBanda, planes: pantallaPlanes, recuerdos: pantallaRecuerdos };
   const html = !token ? pantallaAcceso()
-    : datos?.pendiente ? '<h1>Casi está</h1><p>El líder tiene que aceptarte.</p><button data-hacer="reintentar">Comprobar</button> <button data-hacer="cerrarSesion">Cerrar sesión</button>'
-    : !datos ? sinConexion() : await pantallas[tab]();
+    : datos?.pendiente ? '<div class="acceso"><h1>Casi está</h1><p>El líder tiene que aceptarte.</p><button class="principal" data-hacer="reintentar">Comprobar</button> <button data-hacer="cerrarSesion">Cerrar sesión</button></div>'
+    : !datos ? `<div class="acceso"><h1>WAYTilin</h1>${sinConexion()}</div>` : await pantallas[tab]();
   if (mio !== turno) return; // ya se ha cambiado de pantalla
-  // Al repintar la misma ficha no se pierde el mensaje a medias
-  const borrador = $('#vista [data-form=mensaje] input')?.value;
-  $('#vista').innerHTML = html;
-  if ($('#chat')) {
-    chatVisto = '';
-    if (borrador) $('#vista [data-form=mensaje] input').value = borrador;
-    leerChat();
+  const clave = [tab, planAbierto, albumAbierto, sub, !!token].join('|');
+  const poner = () => {
+    // La transición pinta un instante después: si ya hay algo más nuevo, no se pisa
+    if (mio !== turno) return;
+    // Al repintar la misma ficha no se pierde el mensaje a medias
+    const borrador = $('#vista [data-form=mensaje] input')?.value;
+    $('#vista').innerHTML = (dentro ? cabecera() : '') + html;
+    montar($('#vista'));
+    $('#menu').hidden = !dentro;
+    if (dentro) window.Piezas.poner($('#menu'), 'dock', { active: tab, onSelect: irA, magnify: 1.3, lift: 7 });
+    window.Piezas.limpiar();
+    if ($('#chat')) {
+      chatVisto = '';
+      if (borrador) $('#vista [data-form=mensaje] input').value = borrador;
+      leerChat();
+    }
+    mapaDeFicha();
+    colocarTrofeos();
+    cargarEspacio();
+  };
+  const cambia = clave !== vistaActual;
+  vistaActual = clave;
+  if (!cambia) return poner();
+  // Transición corta; la portada del plan crece hasta ocupar la ficha
+  if (planAbierto) {
+    const foto = document.querySelector(`#vista [data-portada="${CSS.escape(planAbierto)}"]`);
+    if (foto) foto.style.viewTransitionName = 'portada';
   }
-  mapaDeFicha();
-  colocarTrofeos();
-  cargarEspacio();
+  if (document.startViewTransition && !calma.matches && !document.hidden) {
+    await document.startViewTransition(() => { poner(); scrollTo(0, 0); }).updateCallbackDone;
+  } else { poner(); scrollTo(0, 0); }
+}
+// Cambiar de sección desde la barra de abajo
+function irA(k) {
+  tab = k; planAbierto = null; albumAbierto = null; eligiendo = null; guardado.set('tab', tab);
+  intentar(pintar); actualizar();
 }
 
 // ---------- Acciones ----------
@@ -883,6 +1098,13 @@ async function copiar(t) {
   catch (e) { modal(`<p>Cópialo a mano:</p><p class="texto">${esc(t)}</p>`); }
 }
 const botones = {
+  irPerfil: () => irA('perfil'),
+  irControl: () => irA('control'),
+  volverSeccion: () => irA(ultimaPrincipal),
+  seccion: k => { sub = k; guardado.set('sub', k); intentar(pintar); },
+  irAlbum: id => { tab = 'recuerdos'; sub = 'albumes'; albumAbierto = id; planAbierto = null; eligiendo = null; intentar(pintar); },
+  nuevaEncuesta: () => formularioEncuesta(),
+  borrarEncuesta: id => confirmar('¿Borrar la encuesta?') && accion('borrarEncuesta', { encuesta: id }),
   cerrar: () => $('#modal').close(),
   reintentar: () => intentar(refrescar),
   cambiarServidor: () => modal(`<h2>Cambiar servidor</h2>${formularioServidor()}`),
@@ -900,8 +1122,8 @@ const botones = {
   quitarPortada: () => { $('#vista [name=sinPortada]').value = '1'; $('#vista .portadaActual')?.remove(); },
   actualizarEspacio: () => { espacio = null; intentar(pintar); },
   editarBanda: () => modal(`<h2>Ajustes de entrada</h2><form data-form="banda">
-    ${campo('Plazas', 'plazas', datos.banda.plazas, 'required type="number" min="2" max="100"')}
-    ${campo('Nueva clave del grupo (vacía para no cambiarla)', 'clave', '', 'minlength="4" maxlength="60"')}
+    ${campo('Plazas', 'plazas', datos.banda.plazas, { required: true, min: 2, max: 100 }, 'number')}
+    ${campo('Nueva clave (opcional)', 'clave', '', { minLength: 4, maxLength: 60 })}
     <label><input type="checkbox" name="aprobar" ${datos.banda.aprobar ? 'checked' : ''}>Hay que aprobar cada entrada</label>
     <button class="principal">Guardar</button></form>`),
   aceptar: id => accion('resolver', { usuario: id, aceptar: true }),
@@ -914,7 +1136,7 @@ const botones = {
   dejar: () => confirmar('¿Salir del grupo?') && intentar(async () => { await api('dejarBanda'); olvidar(); await pintar(); }),
   nuevo: () => formularioEvento(),
   editar: id => formularioEvento(datos.eventos.find(e => e.id === id)),
-  verPlan: id => { planAbierto = id; scrollTo(0, 0); intentar(pintar); intentar(refrescar); },
+  verPlan: id => { tab = 'planes'; planAbierto = id; intentar(pintar); actualizar(); },
   volverPlanes: () => { planAbierto = null; intentar(pintar); },
   responder: (id, el) => accion('asistencia', { evento: id, respuesta: el.dataset.r }),
   equipo: (id, el) => accion('equipo', { evento: id, equipo: el.dataset.r }),
@@ -938,7 +1160,7 @@ const botones = {
       : 'No se ha podido enviar (respuesta: ' + (r.respuestas.join(', ') || 'ninguna') + ')');
   }),
   finalizar: id => confirmar('¿Darlo por finalizado?') && accion('finalizar', { evento: id }),
-  siSuperado: id => accion('superado', { evento: id, valor: true }),
+  siSuperado: id => accion('superado', { evento: id, valor: true }).then(r => r && datos.eventos.find(e => e.id === id)?.trofeo && aviso('Trofeo entregado: ya está en Recuerdos')),
   noSuperado: id => accion('superado', { evento: id, valor: false }),
   borrar: id => confirmar('Se borrará también su álbum para siempre. ¿Seguir?') && accion('borrarEvento', { evento: id }),
   album: id => { albumAbierto = id; eligiendo = null; intentar(pintar); },
@@ -1076,7 +1298,7 @@ const formularios = {
     const r = modo === 'registrar'
       ? await pedir('registrar', { ...c, clave: f.clave.value, perfil: { nombre: f.nombre.value } })
       : await pedir('entrar', c);
-    token = r.token; datos = null; tab = 'planes';
+    token = r.token; datos = null; tab = 'inicio';
     guardado.set('token3', token);
     await refrescar();
     prepararAvisos();
@@ -1085,7 +1307,7 @@ const formularios = {
     const foto = f.foto.files[0];
     await api('perfil', { perfil: { nombre: f.nombre.value, apodo: f.apodo.value,
       avatar: foto ? await miniatura(foto, 256, true) : datos.yo.avatar } });
-    await refrescar(); aviso('Perfil guardado');
+    await refrescar(); await pintar(); aviso('Perfil guardado');
   }),
   banda: f => intentar(async () => {
     await api('editarBanda', { plazas: f.plazas.value, clave: f.clave.value, aprobar: f.aprobar.checked });
@@ -1095,16 +1317,37 @@ const formularios = {
     const form = $('#modal [data-form=evento]');
     const viejo = datos.eventos.find(e => e.id === form.dataset.id) || {};
     const d = Object.fromEntries(new FormData(form));
-    const foto = f.portada.files[0];
+    const foto = f.portada.files[0], modelo = d.tipo === 'reto' && f.modelo.files[0];
+    if (modelo) await comprobarModelo(modelo);
     const iso = v => v ? new Date(v).toISOString() : '';
+    const reto = d.tipo === 'reto';
+    const junta = (dia, hora) => dia ? iso(`${dia}T${hora || '00:00'}`) : '';
     const coords = d.mapa ? d.mapa.split(',').map(Number) : null;
     for (const k of ['visibleTodos', 'ranking', 'unirseTarde']) d[k] = k in d;
     Object.assign(d, {
-      id: viejo.id, inicio: iso(d.inicio), fin: iso(d.fin), limite: iso(d.limite),
-      mapa: coords && { lat: coords[0], lng: coords[1] },
+      id: viejo.id, inicio: junta(d.fecha, reto ? d.horaReto : d.hora), fin: junta(d.fechaFin, reto ? d.horaFinReto : d.horaFin),
+      limite: iso(d.limite), mapa: coords && { lat: coords[0], lng: coords[1] },
       portada: foto ? await miniatura(foto, 640) : viejo.portada || '' });
-    await api('guardarEvento', { datos: d });
+    delete d.modelo;
+    const { id } = await api('guardarEvento', { datos: d });
+    // Si el trofeo falla, el plan ya está guardado y se puede reintentar al editarlo
+    if (modelo) {
+      try { await subirPrivado('iniciarTrofeo', d.trofeoNombre || 'Trofeo de ' + d.nombre, modelo, { reto: viejo.id || id }); }
+      catch (e) { aviso('El plan se ha guardado, pero no el trofeo: ' + e.message); }
+    }
     $('#modal').close(); await refrescar();
+  }),
+  encuesta: f => intentar(async () => {
+    await api('crearEncuesta', { pregunta: f.pregunta.value, opciones: [1, 2, 3, 4, 5, 6].map(i => f['o' + i].value).filter(Boolean) });
+    $('#modal').close(); await refrescar();
+  }),
+  clave: f => intentar(async () => {
+    const actual = await credenciales(datos.yo.usuario, f.actual.value);
+    const nueva = await credenciales(datos.yo.usuario, f.nueva.value);
+    const r = await api('cambiarClave', { llave: actual.llave, nueva: nueva.llave });
+    token = r.token; guardado.set('token3', token);
+    f.actual.form.reset();
+    aviso('Contraseña cambiada');
   }),
   avance: f => accion('avance', { evento: f.dataset.id, valor: f.valor.value }),
   mensaje: async f => {
@@ -1116,10 +1359,9 @@ const formularios = {
   },
   trofeo: f => intentar(async () => {
     const a = f.modelo.files[0];
-    if (!a.size || a.size > 40 * 1048576) throw new Error('El modelo debe ocupar menos de 40 MB');
-    if (await a.slice(0, 4).text() !== 'glTF') throw new Error('Tiene que ser un archivo .glb');
+    await comprobarModelo(a);
     await subirPrivado('iniciarTrofeo', f.nombre.value, a);
-    await refrescar();
+    $('#modal').close(); sub = 'trofeos'; await refrescar();
   }),
   visual: f => intentar(async () => {
     const foto = f.foto.files[0], portada = f.portada.files[0];
@@ -1132,13 +1374,11 @@ const formularios = {
     const a = f.archivo.files[0];
     if (!a.size || a.size > 150 * 1048576) throw new Error('El HTML debe ocupar menos de 150 MB');
     await subirPrivado('iniciarLab', f.nombre.value, a);
-    await refrescar();
+    $('#modal').close(); sub = 'lab'; await refrescar();
   })
 };
 
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-tab]');
-  if (t) { tab = t.dataset.tab; planAbierto = null; albumAbierto = null; eligiendo = null; guardado.set('tab', tab); intentar(pintar); intentar(refrescar); return; }
   const b = ev.target.closest('[data-hacer]');
   if (b && !ocupado && !b.disabled) botones[b.dataset.hacer](b.dataset.id, b);
 });
@@ -1171,8 +1411,9 @@ if (invitado) {
   history.replaceState(null, '', location.pathname);
 }
 copiarServidor();
+$('#modal').addEventListener('close', () => { $('#modal').innerHTML = ''; window.Piezas.limpiar(); });
 const deAviso = location.hash.match(/^#plan=(\w+)$/);
 if (deAviso) { tab = 'planes'; planAbierto = deAviso[1]; history.replaceState(null, '', location.pathname); }
-pintar();
+intentar(pintar);
 intentar(refrescar);
 prepararAvisos();
