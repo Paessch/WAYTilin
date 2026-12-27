@@ -67,7 +67,7 @@ function aviso(t) {
 }
 function cargando(si, mensaje) {
   ocupado = Math.max(0, ocupado + (si ? 1 : -1));
-  $('#cargando').textContent = mensaje || 'Cargando...';
+  $('#cargando span').textContent = mensaje || '';
   flotar($('#cargando'), ocupado > 0);
 }
 
@@ -188,7 +188,7 @@ async function subir(evento, archivos) {
       const tipo = a.type || 'application/octet-stream';
       const { subida } = await api('iniciar', { evento, nombre: a.name, tipo, total: a.size });
       for (let inicio = 0; inicio < a.size; inicio += TROZO) {
-        $('#cargando').textContent = `Subiendo ${n} de ${archivos.length}: ${Math.round(inicio / a.size * 100)}% (no cierres la app)`;
+        $('#cargando span').textContent = `Subiendo ${n} de ${archivos.length}: ${Math.round(inicio / a.size * 100)}% (no cierres la app)`;
         await api('trozo', { subida, inicio, datos: await base64(a.slice(inicio, inicio + TROZO)) });
       }
     }
@@ -208,7 +208,7 @@ async function subirPrivado(accion, nombre, a, extra) {
   const TROZO = 5 * 1024 * 1024;
   const { subida } = await api(accion, { nombre, total: a.size, ...extra });
   for (let inicio = 0; inicio < a.size; inicio += TROZO) {
-    $('#cargando').textContent = `Subiendo: ${Math.round(inicio / a.size * 100)}% (no cierres la app)`;
+    $('#cargando span').textContent = `Subiendo: ${Math.round(inicio / a.size * 100)}% (no cierres la app)`;
     await api('trozo', { subida, inicio, datos: await base64(a.slice(inicio, inicio + TROZO)) });
   }
 }
@@ -346,7 +346,7 @@ function pantallaBanda() {
 function vitrina() {
   const trofeos = datos.trofeos || [];
   return `<div class="vitrina">${trofeos.map(t => `<figure class="trofeo">
-      <div class="hueco3d" data-trofeo="${esc(t.id)}"><span class="suave">Cargando trofeo...</span></div>
+      <div class="hueco3d" data-trofeo="${esc(t.id)}"><i class="giro" role="img" aria-label="Cargando trofeo"></i></div>
       <figcaption class="placa">${esc(t.nombre)}<small>${t.ganador ? 'Ganado por ' + esc(t.ganador) : 'Puesto por ' + esc(persona(t.autor).nombre)}</small></figcaption>
       ${t.autor === datos.yo.id || gestiono() ? `<button class="texto-b peligro" data-hacer="borrarTrofeo" data-id="${esc(t.id)}">Quitar</button>` : ''}
     </figure>`).join('') || '<p class="suave vacio">La vitrina está vacía. Los trofeos llegan al superar retos, o puedes crear uno arriba.</p>'}</div>`;
@@ -631,7 +631,7 @@ function fichaPlan(e) {
     <div class="caja">${reto ? nombres(e.participantes) : [['Van', gente.voy], ['Quizá', gente.quiza], ['No van', gente.no]]
       .filter(x => x[1].length).map(x => `<div><b>${x[0]} (${x[1].length})</b>: ${nombres(x[1])}</div>`).join('')}</div>
     <h2>Chat</h2>
-    ${enChat ? `<div class="caja"><div id="chat" class="chat" data-id="${esc(e.id)}" aria-live="polite"><p class="suave">Cargando mensajes...</p></div>
+    ${enChat ? `<div class="caja"><div id="chat" class="chat" data-id="${esc(e.id)}" aria-live="polite"><p><i class="giro" role="img" aria-label="Cargando mensajes"></i></p></div>
       <form data-form="mensaje" data-id="${esc(e.id)}" class="fila envio"><input name="texto" class="crece" maxlength="500" placeholder="Escribe un mensaje" autocomplete="off" aria-label="Mensaje" required><button>Enviar</button></form></div>`
       : '<p class="suave">Apúntate para leer y escribir en el chat.</p>'}
     ${manda ? `<h2>Organizar</h2><div class="fila">
@@ -1001,7 +1001,7 @@ async function descargar(ids) {
   await intentar(async () => {
     listos = [];
     for (const [i, id] of ids.entries()) {
-      $('#cargando').textContent = `Preparando ${i + 1} de ${ids.length}...`;
+      $('#cargando span').textContent = `Preparando ${i + 1} de ${ids.length}...`;
       const partes = [];
       let inicio = 0, r;
       do {
@@ -1208,7 +1208,7 @@ const botones = {
         const bytes = Uint8Array.from(atob(r.datos), c => c.charCodeAt(0));
         if (!bytes.length) throw new Error('La descarga se ha interrumpido');
         partes.push(new Blob([bytes])); inicio += bytes.length;
-        $('#cargando').textContent = `Descargando: ${Math.round(inicio / r.total * 100)}% (solo la primera vez)`;
+        $('#cargando span').textContent = `Descargando: ${Math.round(inicio / r.total * 100)}% (solo la primera vez)`;
       } while (inicio < r.total);
       archivo = new Blob(partes, { type: 'text/html' });
       await copia(clave, archivo);
