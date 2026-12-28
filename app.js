@@ -702,6 +702,34 @@ function talDia() {
   });
 }
 const miniaturaDrive = (id, ancho = 400) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${ancho}`;
+// El Tilín: planes improvisados que duran dos horas
+const CAMPANA = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>';
+function zonaTilin() {
+  const activos = (datos.tilines || []).filter(t => t.hasta > Date.now());
+  const nombre = id => (datos.banda.miembros.find(m => m.id === id) || {}).nombre || 'Alguien';
+  const tarjetas = activos.map(t => {
+    const mio = t.autor === datos.yo.id;
+    const van = Object.keys(t.respuestas).filter(id => t.respuestas[id] === 'voy').map(nombre);
+    const pasan = Object.values(t.respuestas).filter(r => r === 'paso').length;
+    const min = Math.ceil((t.hasta - Date.now()) / 60000);
+    const boton = (r, texto) => `<button data-hacer="${r === 'voy' ? 'tilinVoy' : 'tilinPaso'}" data-id="${esc(t.id)}" class="${t.respuestas[datos.yo.id] === r ? 'elegido' : ''}" aria-pressed="${t.respuestas[datos.yo.id] === r}">${texto}</button>`;
+    return `<div class="destacado tilin"><div class="suave">${mio ? 'Tu Tilín' : 'Tilín de ' + esc(nombre(t.autor))}, quedan ${min >= 60 ? Math.floor(min / 60) + ' h ' : ''}${min % 60} min</div>
+      <b>${esc(t.texto)}</b>
+      <div class="suave">${van.length ? 'Van: ' + esc(van.join(', ')) : 'Nadie se ha apuntado aún'}${pasan ? `. Pasan: ${pasan}` : ''}</div>
+      <div class="fila">${mio ? `<button data-hacer="tilinFin" data-id="${esc(t.id)}">Terminar</button>` : boton('voy', 'Voy') + boton('paso', 'Paso')}</div></div>`;
+  }).join('');
+  const lanzado = activos.some(t => t.autor === datos.yo.id);
+  return (lanzado ? '' : `<button class="principal lanzar-tilin" data-hacer="tilin">${CAMPANA} Tocar el Tilín</button>`) + tarjetas;
+}
+function formularioTilin() {
+  modal(`<h2>Tocar el Tilín</h2>
+    <form data-form="tilin">
+      ${campo('¿Qué propones?', 'texto', '', { maxLength: 80 })}
+      <p class="pista">Avisa a todo el grupo y desaparece a las dos horas.</p>
+      <button class="principal">Avisar al grupo</button>
+    </form>`);
+}
+
 async function pantallaInicio() {
   const ahora = Date.now();
   const proximos = datos.eventos.filter(e => !e.terminado).sort((a, b) => (a.inicio || '9').localeCompare(b.inicio || '9'));
@@ -722,6 +750,7 @@ async function pantallaInicio() {
       <button data-hacer="nuevo"><span class="aro mas-plan">+</span><small>Crear</small></button>
       ${proximos.map(e => `<button data-hacer="verPlan" data-id="${esc(e.id)}"><span class="aro">${e.portada ? `<img data-portada="${esc(e.id)}" src="${esc(e.portada)}" alt="">` : `<span>${esc(e.nombre[0].toUpperCase())}</span>`}</span><small>${esc(e.nombre)}</small></button>`).join('')}
     </div>
+    ${zonaTilin()}
     ${abiertos.map(e => `<div class="destacado"><b>Carrete abierto: ${esc(e.nombre)}</b><div class="suave">${cuantas(e.nFotos)}. Se revela mañana.</div>${camara(e)}</div>`).join('')}
     ${revelados.map(e => `<div class="destacado"><b>El carrete está revelado</b><div class="suave">${esc(e.nombre)}</div><button class="principal" data-hacer="irAlbum" data-id="${esc(e.id)}">Descubrir las fotos</button></div>`).join('')}
     ${siguiente ? '<h2>Próximo plan</h2>' + tarjeta(siguiente) : abiertos.length || revelados.length ? '' : '<p class="suave vacio">No hay planes a la vista. Pulsa Crear.</p>'}
@@ -928,7 +957,16 @@ function irAPlan(id) {
   $('#modal').close(); cerrarPagina();
   intentar(pintar); actualizar();
 }
-navigator.serviceWorker?.addEventListener('message', ev => irAPlan(ev.data?.plan));
+function irATilin() {
+  tab = 'inicio'; planAbierto = null;
+  $('#modal').close(); cerrarPagina();
+  intentar(pintar); actualizar();
+}
+navigator.serviceWorker?.addEventListener('message', ev => {
+  if (ev.data?.plan) irAPlan(ev.data.plan);
+  else if (ev.data?.tilin) irATilin();
+  else if (ev.data?.actualizar) actualizar();
+});
 
 const SECCIONES = [['albumes', 'Álbumes'], ['trofeos', 'Trofeos'], ['lab', 'Lab']];
 async function pantallaRecuerdos() {
@@ -1098,6 +1136,10 @@ async function copiar(t) {
   catch (e) { modal(`<p>Cópialo a mano:</p><p class="texto">${esc(t)}</p>`); }
 }
 const botones = {
+  tilin: () => formularioTilin(),
+  tilinVoy: id => accion('responderTilin', { tilin: id, respuesta: 'voy' }),
+  tilinPaso: id => accion('responderTilin', { tilin: id, respuesta: 'paso' }),
+  tilinFin: id => accion('cerrarTilin', { tilin: id }),
   irPerfil: () => irA('perfil'),
   irControl: () => irA('control'),
   volverSeccion: () => irA(ultimaPrincipal),
@@ -1285,6 +1327,7 @@ function borrarSeleccion(papelera) {
 }
 
 const formularios = {
+  tilin: f => accion('tilin', { texto: f.texto.value }),
   servidor: f => intentar(async () => {
     const id = idDe(f.url.value);
     if (!id) throw new Error('Esa dirección no es válida: tiene que terminar en /exec');
@@ -1412,6 +1455,7 @@ if (invitado) {
 }
 copiarServidor();
 $('#modal').addEventListener('close', () => { $('#modal').innerHTML = ''; window.Piezas.limpiar(); });
+if (location.hash === '#tilin') history.replaceState(null, '', location.pathname);
 const deAviso = location.hash.match(/^#plan=(\w+)$/);
 if (deAviso) { tab = 'planes'; planAbierto = deAviso[1]; history.replaceState(null, '', location.pathname); }
 intentar(pintar);

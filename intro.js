@@ -1,7 +1,7 @@
 // Animación de entrada: la campana y "WAYTilin" se forman a partir de partículas.
 // Va en un archivo aparte: si faltara, la app abre igual.
 (function () {
-  if (location.hash.startsWith('#plan=')) return;   // al tocar un aviso se va directo al plan
+  if (location.hash.startsWith('#plan=') || location.hash === '#tilin') return;   // al tocar un aviso se va directo al plan
   const DURA = 1.65, TOQUE = 0.72, FONDO = '#100c33';
   const campana = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="380" viewBox="96 90 340 360">
 <defs><linearGradient id="o" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff1a8"/><stop offset=".45" stop-color="#ffd23f"/><stop offset="1" stop-color="#d98a0b"/></linearGradient></defs>
