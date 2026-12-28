@@ -247,7 +247,7 @@ function propsDe(pieza, clave, base) {
   const [, id, i] = clave.split(':');
   if (pieza === 'deslizar') return { ...base, width: Math.min(380, Math.max(220, Math.min(innerWidth, 560) - 32)), corner: 28,
     onConfirm: () => accion('asistencia', { evento: id, respuesta: 'voy' }) };
-  if (pieza === 'interruptor') return { ...base, onChange: v => votar(id, Number(i), v) };
+  if (pieza === 'interruptor') return { ...base, onChange: v => clave.startsWith('gala:') ? votarPremio(id, Number(i), v) : votar(id, Number(i), v) };
   if (pieza === 'carrete') return { ...base, onListo: () => { guardado.set('desvelado_' + id, '1'); intentar(pintar); } };
   if (pieza === 'crear') return { onPick: crear };
   if (pieza === 'hora') return { ...base, step: '1', onChange: min => {
@@ -734,8 +734,8 @@ function formularioTilin() {
 const SECCION = { cajon: 'Sección de cajón', polemica: 'Sección Polémica', especial: 'Premio especial' };
 const ESTADO = { votando: 'Votaciones abiertas', cerrada: 'Votaciones cerradas', gala: 'Gala en directo', celebrada: 'Celebrada' };
 let galaAbierta = null, galaVista = null;
-const EJEMPLO = 'CAJÓN\nEl que siempre llega tarde\nDesc: Para quien nunca ha visto el principio de una peli.\n\nPOLÉMICA\nLa mejor pareja (parejas)\n\nESPECIAL\nPremio sorpresa\nAna *';
-
+let preguntaAbierta = null, colaVotos = Promise.resolve();
+const REGLAS = [['cajon', 'Sección de Cajón', 'Te puedes votar'], ['polemica', 'Sección Polémica', 'No te puedes votar'], ['especial', 'Premio especial', 'El ganador lo eliges tú']];
 async function pantallaAwards() {
   const galas = [...(datos.galas || [])].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
   const g = galas.find(x => x.id === galaAbierta);
@@ -753,13 +753,31 @@ async function pantallaAwards() {
     || '<p class="suave vacio">Todavía no hay ninguna gala.</p>'}`;
 }
 const descripcion = c => c.desc ? `<p class="suave desc">${esc(c.desc)}</p>` : '';
-// En las parejas se eligen dos personas
-function voto(g, c) {
-  const mio = (g.misVotos[c.id] || '').split('+');
-  const gente = g.personas.filter(x => !(c.seccion === 'polemica' && x.id === datos.yo.id));
-  const elegir = (i, etiqueta) => `<select data-cat="${esc(c.id)}" name="${esc(c.id)}_${i}" aria-label="${esc(c.nombre + etiqueta)}"><option value="">${c.pareja ? 'Persona ' + (i + 1) : 'Sin votar'}</option>${gente
-    .map(x => `<option value="${esc(x.id)}" ${mio[i] === x.id ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select>`;
-  return `<div class="eleccion"><b>${esc(c.nombre)}</b>${descripcion(c)}${c.pareja ? `<div class="dos">${elegir(0, ', primera persona')}${elegir(1, ', segunda persona')}</div>` : elegir(0, '')}</div>`;
+const elegidosDe = (g, c) => (g.misVotos[c.id] || '').split('+').filter(x => x);
+const candidatos = (g, c) => g.personas.filter(x => !(c.seccion === 'polemica' && x.id === datos.yo.id));
+// Cada pregunta es una encuesta; solo la abierta pinta sus interruptores, para que el móvil vaya ligero
+function pregunta(g, c) {
+  const mios = elegidosDe(g, c), pide = c.pareja ? 2 : 1, abierta = preguntaAbierta === c.id;
+  const nombres = mios.map(id => (g.personas.find(x => x.id === id) || {}).nombre || '').join(' y ');
+  return `<section class="encuesta">
+    <button class="abrir" data-hacer="abrirPregunta" data-id="${esc(c.id)}" aria-expanded="${abierta}"><h3>${esc(c.nombre)}</h3>
+      <span class="suave">${mios.length === pide ? 'Tu voto: ' + esc(nombres) : mios.length ? esc(nombres) + ', elige otra persona' : c.pareja ? 'Sin votar. Elige dos personas' : 'Sin votar'}</span></button>
+    ${descripcion(c)}
+    ${abierta ? candidatos(g, c).map((x, i) => `<div class="voto"><span class="crece">${esc(x.nombre)}</span>
+      ${hueco('interruptor', `gala:${c.id}:${i}`, { valor: mios.includes(x.id), etiqueta: x.nombre }, 'pz-voto')}</div>`).join('') : ''}
+  </section>`;
+}
+function votarPremio(cat, i, valor) {
+  const g = galaVista, c = g?.cats.find(x => x.id === cat);
+  if (!c) return;
+  const persona = candidatos(g, c)[i].id;
+  let quienes = elegidosDe(g, c).filter(x => x !== persona);
+  if (valor) quienes = quienes.concat(persona).slice(c.pareja ? -2 : -1);
+  g.misVotos[cat] = quienes.join('+');
+  intentar(pintar);
+  // En orden, para que un toque rápido no pise al anterior
+  colaVotos = colaVotos.then(() => api('votarGala', { gala: g.id, cat, quienes })).then(actualizar)
+    .catch(e => { aviso(e.message); galaVista = null; intentar(pintar); });
 }
 function premio(g, c) {
   const enDirecto = g.estado === 'gala' && g.presenta;
@@ -783,9 +801,9 @@ function premio(g, c) {
   return `<article class="premio paso${c.paso}"><h3>${esc(c.nombre)}</h3>${descripcion(c)}${cuerpo}</article>`;
 }
 function pantallaGala(g) {
-  const porSeccion = f => ['cajon', 'polemica', 'especial'].map(s => {
-    const cs = g.cats.filter(c => c.seccion === s);
-    return cs.length ? `<h2>${SECCION[s]}</h2>${s === 'polemica' && g.estado === 'votando' ? '<p class="suave">Aquí no puedes votarte.</p>' : ''}${cs.map(f).join('')}` : '';
+  const porSeccion = f => porGrupos(g.cats).map(cs => {
+    const html = cs.map(f).join('');
+    return html ? `<h2>${esc(cs[0].sec || SECCION[cs[0].seccion])}</h2>${cs[0].seccion === 'polemica' && g.estado === 'votando' ? '<p class="suave">Aquí no puedes votarte.</p>' : ''}${html}` : '';
   }).join('');
   const cabeza = `<div class="gala-cabeza"><h1>${esc(g.nombre)}</h1><p class="suave">${g.fecha ? cuando(g.fecha) : ''}
     ${g.presentadores.length ? '<br>Presentan: ' + esc(g.presentadores.map(id => persona(id).nombre).join(' y ')) : ''}<br>${ESTADO[g.estado]}</p></div>`;
@@ -795,8 +813,7 @@ function pantallaGala(g) {
   if (g.estado === 'votando') {
     const votables = g.cats.filter(c => c.votable);
     return `${cabeza}<p class="suave">Han votado ${g.hanVotado.length} de ${datos.banda.miembros.length}. Nadie ve los votos, tampoco el líder.</p>
-      ${votables.length ? `<form data-form="votos">${porSeccion(c => c.votable ? voto(g, c) : '')}
-        <button class="principal ancho">Guardar mis votos</button></form>` : '<p class="suave">Los resultados de esta gala ya están apuntados. Se desvelan en directo.</p>'}
+      ${votables.length ? `${porSeccion(c => c.votable ? pregunta(g, c) : '')}<p class="suave">Tu voto se guarda al marcarlo y puedes cambiarlo mientras sigan abiertas.</p>` : '<p class="suave">Los resultados de esta gala ya están apuntados. Se desvelan en directo.</p>'}
       ${g.presenta ? boton('cerrada', 'Cerrar votaciones') + boton('gala', 'Empezar la gala', 'principal') : ''}${lider}`;
   }
   if (g.estado === 'cerrada') {
@@ -808,24 +825,88 @@ function pantallaGala(g) {
     ${porSeccion(c => premio(g, c))}
     ${g.estado === 'gala' && g.presenta && g.cats.every(c => c.paso === 2) ? boton('celebrada', 'Terminar la gala', 'principal') : ''}${lider}`;
 }
+// Una gala a medias es mucho escribir: se pregunta antes de cerrarla
+const seguirSinGuardar = () => !$('#modal .b-pregunta') || confirmar('¿Cerrar sin guardar la gala?');
+$('#modal').addEventListener('cancel', ev => { if (!seguirSinGuardar()) ev.preventDefault(); });
+const porGrupos = cats => cats.reduce((r, c) => {
+  const u = r[r.length - 1];
+  if (u && u[0].seccion === c.seccion && u[0].sec === c.sec) u.push(c); else r.push([c]);
+  return r;
+}, []);
+// El formulario se va construyendo: secciones, dentro preguntas y, si ya se saben, resultados
+function trozo(padre, html) {
+  const caja = document.createElement('div');
+  caja.innerHTML = html.trim();
+  const el = caja.firstElementChild;
+  padre.append(el);
+  montar(el);
+  return el;
+}
+function ponerSeccion(s) {
+  const previas = $('#modal').querySelectorAll('.b-seccion').length;
+  const regla = s ? s.seccion : previas === 1 ? 'polemica' : previas > 1 ? 'especial' : 'cajon';
+  const nombre = s?.sec || REGLAS.find(r => r[0] === regla)[1];
+  const el = trozo($('#modal .secciones'), `<div class="b-seccion">
+    <label>Nombre de la sección<input class="s-nombre" required maxlength="60" value="${esc(nombre)}"></label>
+    <label>Normas<select class="s-regla">${REGLAS.map(r => `<option value="${r[0]}" ${r[0] === regla ? 'selected' : ''}>${r[2]}</option>`).join('')}</select></label>
+    <div class="preguntas"></div>
+    <button type="button" class="ancho" data-hacer="masPregunta">Añadir pregunta</button>
+    <button type="button" class="texto-b peligro" data-hacer="quitarBloque">Quitar sección</button></div>`);
+  el.dataset.regla = regla;
+  return el;
+}
+function ponerPregunta(seccion, c) {
+  const el = trozo(seccion.querySelector('.preguntas'), `<div class="b-pregunta" data-id="${esc(c?.id || '')}">
+    ${campo('Pregunta', 'p-nombre', c?.nombre, { required: true, maxLength: 80 })}
+    ${campo('Descripción', 'p-desc', c?.desc, { maxLength: 240 }, 'text', 3)}
+    <label>Se vota<select class="p-pareja"><option value="">Una persona</option><option value="1" ${c?.pareja ? 'selected' : ''}>Una pareja</option></select></label>
+    <label class="solo-cajon">Si hay empate, la medalla es para (opcional)<input class="p-para" list="gente" placeholder="Nombre, o Ana y Luis"></label>
+    <label class="solo-especial">Trofeo 3D de la vitrina<select class="p-trofeo"><option value="">Ninguno</option>${(datos.trofeos || []).map(t => `<option value="${esc(t.id)}">${esc(t.nombre)}</option>`).join('')}</select></label>
+    <details><summary>Ya tengo el resultado</summary><div class="resultados"></div>
+      <button type="button" data-hacer="masResultado">Añadir nombre</button></details>
+    <button type="button" class="texto-b peligro" data-hacer="quitarBloque">Quitar pregunta</button></div>`);
+  el.classList.toggle('es-pareja', !!c?.pareja);
+  return el;
+}
+function ponerResultado(pregunta) {
+  trozo(pregunta.querySelector('.resultados'), `<div class="b-resultado">
+    <div class="dos"><input class="r-uno" list="gente" placeholder="Nombre" aria-label="Nombre"><input class="r-dos" list="gente" placeholder="Y su pareja" aria-label="Segundo nombre de la pareja"></div>
+    <div class="fila"><input class="r-votos" inputmode="decimal" placeholder="Votos o %" aria-label="Votos o porcentaje">
+      <label class="casilla"><input type="checkbox" class="r-gana">Ganador</label>
+      <button type="button" class="texto-b peligro" data-hacer="quitarBloque">Quitar</button></div></div>`);
+}
+function leerFormularioGala() {
+  const v = (el, q) => el.querySelector(q).value.trim();
+  return [...document.querySelectorAll('#modal .b-seccion')].map(s => ({
+    nombre: v(s, '.s-nombre'), regla: v(s, '.s-regla'),
+    preguntas: [...s.querySelectorAll('.b-pregunta')].map(p => ({
+      id: p.dataset.id, nombre: v(p, '[name=p-nombre]'), desc: v(p, '[name=p-desc]'), pareja: !!v(p, '.p-pareja'),
+      para: v(p, '.p-para'), trofeo: v(p, '.p-trofeo'),
+      resultados: [...p.querySelectorAll('.b-resultado')].map(r => ({
+        quien: [v(r, '.r-uno')].concat(v(p, '.p-pareja') ? [v(r, '.r-dos')] : []),
+        votos: v(r, '.r-votos'), gana: r.querySelector('.r-gana').checked
+      })).filter(r => r.quien.some(x => x) || r.votos || r.gana)
+    }))
+  }));
+}
 function formularioGala(g) {
-  const fechaBase = g ? g.fecha : '';
-  // Al editar solo se enseñan los nombres: los resultados apuntados no salen
-  const cats = g ? ['cajon', 'polemica', 'especial'].map(s => {
-    const cs = g.cats.filter(c => c.seccion === s);
-    return cs.length ? { cajon: 'CAJÓN', polemica: 'POLÉMICA', especial: 'ESPECIAL' }[s] + '\n' + cs.map(c => c.nombre + (c.pareja ? ' (parejas)' : '') + (c.desc ? '\nDesc: ' + c.desc : '')).join('\n\n') : '';
-  }).filter(Boolean).join('\n\n') : '';
   modal(`<h2>${g ? 'Editar gala' : 'Nueva gala'}</h2>
     <form data-form="gala" data-id="${esc(g?.id || '')}">
       <label>Nombre<input name="nombre" required maxlength="60" value="${esc(g?.nombre || '')}" placeholder="2ª Gala de Los 11 Tilines Awards"></label>
-      <label>Fecha y hora<input type="datetime-local" name="fecha" value="${paraInput(fechaBase)}"></label>
+      <label>Fecha y hora<input type="datetime-local" name="fecha" value="${paraInput(g?.fecha || '')}"></label>
       ${g ? '' : casilla('Ya se celebró (se ven los ganadores al momento)', 'celebrada', false)}
       <p>Presentan</p>${datos.banda.miembros.map(m => `<label class="casilla"><input type="checkbox" class="presenta" value="${esc(m.id)}" ${g?.presentadores.includes(m.id) ? 'checked' : ''}>${esc(m.nombre)}</label>`).join('')}
       <label>Personas sin cuenta que se pueden votar (separadas por comas)<input name="extras" value="${esc(g?.extras.join(', ') || '')}"></label>
-      <label>Categorías<textarea name="texto" rows="12" required placeholder="${esc(EJEMPLO)}">${esc(cats)}</textarea></label>
-      <p class="pista">Un premio por bloque, con una línea en blanco entre ellos. Descripción: una línea que empiece por "Desc:". Parejas: añade "(parejas)" al título y escribe los resultados como "Ana y Luis 5". Para que se vote, escribe solo el nombre del premio. Si ya tienes los resultados, pon debajo "Nombre 5" (votos o porcentaje) o "Nombre *" (ganador). En cajón, añade "(para Nombre)" al título para decidir la medalla en un empate. Para un trofeo de la vitrina, escribe debajo "3D: nombre del trofeo".</p>
-      <button class="principal">Guardar</button>
+      <datalist id="gente">${(g?.personas || datos.banda.miembros).map(x => `<option value="${esc(x.nombre)}">`).join('')}</datalist>
+      ${g ? '<p class="pista">Los resultados ya apuntados no se enseñan. Se conservan si no escribes otros.</p>' : ''}
+      <div class="secciones"></div>
+      <button type="button" class="ancho" data-hacer="masSeccion">Añadir sección</button>
+      <button class="principal ancho">Guardar gala</button>
     </form>`);
+  if (g) porGrupos(g.cats).forEach(cs => {
+    const s = ponerSeccion(cs[0]);
+    cs.forEach(c => ponerPregunta(s, c));
+  });
 }
 function irAGala(id) {
   tab = 'awards'; planAbierto = null; albumAbierto = null; galaAbierta = id || null; galaVista = null;
@@ -1213,10 +1294,7 @@ async function pintar() {
     if (mio !== turno) return;
     // Al repintar la misma ficha no se pierde el mensaje a medias
     const borrador = $('#vista [data-form=mensaje] input')?.value;
-    // Los votos elegidos y aún sin guardar no se pierden
-    const elegidos = [...document.querySelectorAll('#vista [data-form=votos] select')].filter(s => !s.options[s.selectedIndex]?.defaultSelected && s.value).map(s => [s.name, s.value]);
     $('#vista').innerHTML = (dentro ? cabecera() : '') + html;
-    elegidos.forEach(([n, v]) => { const s = $(`#vista [data-form=votos] [name="${CSS.escape(n)}"]`); if (s) s.value = v; });
     montar($('#vista'));
     $('#menu').hidden = !dentro;
     if (dentro) window.Piezas.poner($('#menu'), 'dock', { active: tab, onSelect: irA, magnify: 1.3, lift: 7 });
@@ -1257,7 +1335,15 @@ async function copiar(t) {
 const botones = {
   nuevaGala: () => formularioGala(),
   editarGala: () => formularioGala(galaVista),
-  verGala: id => { galaAbierta = id; galaVista = null; intentar(pintar); },
+  verGala: id => { galaAbierta = id; galaVista = null; preguntaAbierta = null; intentar(pintar); },
+  abrirPregunta: id => { preguntaAbierta = preguntaAbierta === id ? null : id; intentar(pintar); },
+  masSeccion: () => ponerSeccion(),
+  masPregunta: (id, b) => ponerPregunta(b.closest('.b-seccion')),
+  masResultado: (id, b) => ponerResultado(b.closest('.b-pregunta')),
+  quitarBloque: (id, b) => {
+    const el = b.closest('.b-resultado, .b-pregunta, .b-seccion');
+    if (el.matches('.b-resultado') || confirmar('¿Quitar ' + (el.matches('.b-pregunta') ? 'esta pregunta' : 'esta sección con sus preguntas') + '?')) el.remove();
+  },
   volverGalas: () => { galaAbierta = null; intentar(pintar); },
   estadoGala: estado => {
     const preguntas = { gala: '¿Empezar la gala? Las votaciones se cierran y ya no se puede volver atrás.', celebrada: '¿Terminar la gala?' };
@@ -1283,7 +1369,7 @@ const botones = {
   irAlbum: id => { tab = 'recuerdos'; sub = 'albumes'; albumAbierto = id; planAbierto = null; eligiendo = null; intentar(pintar); },
   nuevaEncuesta: () => formularioEncuesta(),
   borrarEncuesta: id => confirmar('¿Borrar la encuesta?') && accion('borrarEncuesta', { encuesta: id }),
-  cerrar: () => $('#modal').close(),
+  cerrar: () => seguirSinGuardar() && $('#modal').close(),
   reintentar: () => intentar(refrescar),
   cambiarServidor: () => modal(`<h2>Cambiar servidor</h2>${formularioServidor()}`),
   copiarInvitacion: () => copiar(`${location.origin}${location.pathname}#servidor=${idScript}`),
@@ -1463,21 +1549,8 @@ function borrarSeleccion(papelera) {
 }
 
 const formularios = {
-  votos: f => intentar(async () => {
-    const votos = {};
-    document.querySelectorAll('#vista [data-form=votos] select').forEach(s => { (votos[s.dataset.cat] ||= []).push(s.value); });
-    for (const [cat, v] of Object.entries(votos)) {
-      if (!v.some(x => x)) delete votos[cat];
-      else if (v.some(x => !x)) throw new Error('En las parejas hay que elegir a las dos personas');
-      else votos[cat] = v.join('+');
-    }
-    await api('votarGala', { gala: galaAbierta, votos });
-    galaVista = null;
-    await refrescar(); await pintar();
-    aviso('Votos guardados. Puedes cambiarlos mientras sigan abiertas');
-  }),
   gala: f => intentar(async () => {
-    const r = await api('guardarGala', { id: f.dataset.id, nombre: f.nombre.value, texto: f.texto.value, extras: f.extras.value,
+    const r = await api('guardarGala', { id: f.dataset.id, nombre: f.nombre.value, secciones: leerFormularioGala(), extras: f.extras.value,
       fecha: f.fecha.value ? new Date(f.fecha.value).toISOString() : '', celebrada: !!f.celebrada?.checked,
       presentadores: [...document.querySelectorAll('#modal .presenta:checked')].map(c => c.value) });
     $('#modal').close();
@@ -1592,6 +1665,8 @@ document.addEventListener('change', ev => {
   const el = ev.target;
   if (el.matches('[data-subir]') && el.files.length) subir(el.dataset.subir, [...el.files]);
   if (el.name === 'tipo') el.form.className = el.value; // cambia los campos del formulario
+  if (el.matches('.s-regla')) el.closest('.b-seccion').dataset.regla = el.value;
+  if (el.matches('.p-pareja')) el.closest('.b-pregunta').classList.toggle('es-pareja', !!el.value);
 });
 // Miniaturas que Google aún no tiene preparadas
 document.addEventListener('error', ev => {

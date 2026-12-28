@@ -97,7 +97,14 @@
   .gala-cabeza { text-align:center; } .gala-cabeza h1 { font-size:1.5rem; margin:18px 0 4px; }
   .premio { margin:12px 0; padding:14px; border:1px solid var(--linea); border-radius:14px; text-align:center; }
   .premio h3 { margin:0 0 10px; }
-  .desc { margin:0 0 10px; overflow-wrap:anywhere; }
+  .desc { margin:0 0 10px; overflow-wrap:anywhere; white-space:pre-line; }
+  .abrir { display:block; width:100%; text-align:left; background:none !important; border:0; padding:0 0 6px !important; }
+  .abrir h3 { margin:0; }
+  .b-seccion { margin:14px 0; padding:12px; border:1.5px solid var(--boton); border-radius:14px; }
+  .b-pregunta { margin:12px 0; padding:12px; border:1px solid var(--linea); border-radius:12px; }
+  .b-resultado { margin:8px 0; padding-bottom:8px; border-bottom:1px solid var(--linea); }
+  .b-resultado .dos { display:flex; gap:8px; } .b-resultado input:not([type=checkbox]) { min-width:0; flex:1; }
+  .b-pregunta:not(.es-pareja) .r-dos, .b-seccion:not([data-regla=cajon]) .solo-cajon, .b-seccion:not([data-regla=especial]) .solo-especial { display:none; }
   .eleccion { margin:14px 0; } .eleccion b { display:block; margin-bottom:4px; } .eleccion select { width:100%; }
   .eleccion .dos { display:flex; gap:8px; } .eleccion .dos select { min-width:0; flex:1; }
   .nominados { list-style:none; margin:0 0 10px; padding:0; }
@@ -323,6 +330,6 @@
 <div id="aviso" popover="manual"></div>
 <script src="intro.js?v=3"></script>
 <script src="piezas.js?v=3"></script>
-<script src="app.js?v=26"></script>
+<script src="app.js?v=27"></script>
 </body>
 </html>
