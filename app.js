@@ -623,6 +623,7 @@ function fichaPlan(e) {
       <div class="chips">${e.terminado ? '<span class="etiqueta">Finalizado</span>' : ''}
         ${reto && e.superado !== null ? `<span class="etiqueta">${e.superado ? 'Superado' : 'No superado'}</span>` : ''}</div>
       ${botonesAsistencia(e, 'ficha')}
+      ${enChat ? '<button class="ancho" data-hacer="irChat">Abrir el chat</button>' : ''}
     </article>
     ${carrete(e)}
     ${cuerpo.some(Boolean) ? `<div class="caja">${cuerpo.join('')}</div>` : ''}
@@ -1333,6 +1334,7 @@ async function copiar(t) {
   catch (e) { modal(`<p>Cópialo a mano:</p><p class="texto">${esc(t)}</p>`); }
 }
 const botones = {
+  irChat: () => $('#chat')?.closest('.caja').scrollIntoView({ behavior: 'smooth', block: 'center' }),
   nuevaGala: () => formularioGala(),
   editarGala: () => formularioGala(galaVista),
   verGala: id => { galaAbierta = id; galaVista = null; preguntaAbierta = null; intentar(pintar); },
