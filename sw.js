@@ -15,7 +15,7 @@ self.addEventListener('push', ev => ev.waitUntil((async () => {
   // El móvil exige enseñar algo por cada aviso recibido
   if (!avisos.length) avisos = [{ t: 'WAYTilin', c: 'Hay novedades', tag: 'novedades' }];
   await Promise.all(avisos.map(a => self.registration.showNotification(a.t,
-    { body: a.c, tag: a.tag, renotify: true, icon: 'icono-192.png?v=4', data: { plan: a.plan || '', tilin: a.tilin || '' },
+    { body: a.c, tag: a.tag, renotify: true, icon: 'icono-192.png?v=4', data: { plan: a.plan || '', tilin: a.tilin || '', awards: a.awards || '' },
       // Android enseña estos botones; iPhone no los admite
       actions: a.tilin ? [{ action: 'voy', title: 'Voy' }, { action: 'paso', title: 'Paso' }] : [] })));
   await avisarApp();
@@ -46,13 +46,14 @@ self.addEventListener('notificationclick', ev => {
   ev.notification.close();
   const plan = ev.notification.data?.plan || '';
   const tilin = ev.notification.data?.tilin || '';
+  const awards = ev.notification.data?.awards || '';
   if (tilin && ev.action) return ev.waitUntil(responder(tilin, ev.action));
   ev.waitUntil((async () => {
     const abiertas = await clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (abiertas.length) {
-      abiertas[0].postMessage({ plan, tilin });
+      abiertas[0].postMessage({ plan, tilin, awards });
       return abiertas[0].focus();
     }
-    return clients.openWindow(plan ? './#plan=' + plan : tilin ? './#tilin' : './');
+    return clients.openWindow(plan ? './#plan=' + plan : tilin ? './#tilin' : awards ? './#awards=' + awards : './');
   })());
 });

@@ -93,6 +93,20 @@
   .lanzar-tilin { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; margin-top:14px; }
   .tilin b { display:block; margin:2px 0; font-size:1.05rem; overflow-wrap:anywhere; }
   .tilin .fila { margin-top:10px; } .tilin .fila button { flex:1; }
+  .gala-ficha { display:flex !important; flex-direction:column; gap:3px; width:100%; text-align:left; background:none !important; }
+  .gala-cabeza { text-align:center; } .gala-cabeza h1 { font-size:1.5rem; margin:18px 0 4px; }
+  .premio { margin:12px 0; padding:14px; border:1px solid var(--linea); border-radius:14px; text-align:center; }
+  .premio h3 { margin:0 0 10px; }
+  .desc { margin:0 0 10px; overflow-wrap:anywhere; }
+  .eleccion { margin:14px 0; } .eleccion b { display:block; margin-bottom:4px; } .eleccion select { width:100%; }
+  .eleccion .dos { display:flex; gap:8px; } .eleccion .dos select { min-width:0; flex:1; }
+  .nominados { list-style:none; margin:0 0 10px; padding:0; }
+  .nominados li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 8px; padding:10px 12px; margin-top:6px; border-radius:10px; background:var(--campo); text-align:left; }
+  .nominados li.gana { background:var(--boton); color:#fff; font-weight:700; }
+  .nominados em { flex-basis:100%; font-style:normal; font-weight:400; font-size:.8rem; }
+  .paso2 .nominados li:not(.gana) { opacity:.65; }
+  .premio .hueco3d { height:220px; }
+  [data-form=gala] textarea { width:100%; }
   .destacado { margin:14px 0; padding:14px; border:1.5px solid var(--boton); border-radius:14px; }
   .taldia { display:block; width:100%; text-align:left; background:none !important; padding:0 !important; border:0; margin-bottom:12px; }
   .tira { display:grid; grid-template-columns:repeat(3,1fr); gap:2px; margin-top:6px; } .tira img { width:100%; aspect-ratio:1; object-fit:cover; background:var(--hueco); }
@@ -307,8 +321,8 @@
 <div id="menu" hidden></div>
 <dialog id="modal"></dialog>
 <div id="aviso" popover="manual"></div>
-<script src="intro.js?v=2"></script>
-<script src="piezas.js?v=2"></script>
-<script src="app.js?v=24"></script>
+<script src="intro.js?v=3"></script>
+<script src="piezas.js?v=3"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>
