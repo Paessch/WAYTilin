@@ -652,13 +652,11 @@ function fichaPlan(e) {
 function pantallaPlanes() {
   const abierto = datos.eventos.find(e => e.id === planAbierto);
   if (abierto) return fichaPlan(abierto);
-  if (verLibres) return pantallaLibres();
   const orden = (a, b) => (a.inicio || '9').localeCompare(b.inicio || '9');
   const pendientes = datos.eventos.filter(e => !e.terminado).sort(orden);
   const hechos = datos.eventos.filter(e => e.terminado).sort(orden).reverse();
   const encuestas = (datos.encuestas || []).slice().reverse();
   return `<div class="fila botonera"><button class="azul crece" data-hacer="nuevo">Nuevo plan</button><button class="crece" data-hacer="nuevaEncuesta">Nueva encuesta</button></div>
-    <button class="ancho" data-hacer="abrirLibres">¿Cuándo podemos?</button>
     ${encuestas.length ? '<h2>Encuestas</h2>' + encuestas.map(q => encuesta(q, 'planes')).join('') : ''}
     ${pendientes.map(tarjeta).join('') || '<p class="suave vacio">No hay nada pendiente. Crea el próximo plan.</p>'}
     ${hechos.length ? '<h2>Finalizados</h2>' + hechos.map(e => `<button class="linea ancho" data-hacer="verPlan" data-id="${esc(e.id)}">
@@ -964,105 +962,6 @@ function zonaCumples() {
   const texto = n => n === 0 ? '¡Es hoy!' : n === 1 ? 'Mañana' : `En ${n} días`;
   return pronto.map(m => `<div class="destacado cumple">${avatar(m)}<span class="crece"><b>${m.id === datos.yo.id ? 'Tu cumpleaños' : 'Cumple ' + esc(m.nombre)}</b><span class="suave">${texto(diasHasta(m.cumple))}</span></span></div>`).join('')
     + (datos.yo.cumple ? '' : '<button class="ancho" data-hacer="ponerCumple">Añade tu cumpleaños</button>');
-}
-
-// ---------- ¿Cuándo podemos? ----------
-let verLibres = false, vistaLibres = 'mios', modoLibres = 'rapido', diaElegido = null, colaDias = Promise.resolve();
-const clave_ = d => `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
-const fechaDe = k => new Date(k + 'T12:00');
-const nombreDia = k => fechaDe(k).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
-const misDias = () => ((datos.libres || []).find(x => x.id === datos.yo.id) || {}).dias;
-// Ocho semanas desde el lunes de esta
-function semanas() {
-  const hoy = new Date(); hoy.setHours(12, 0, 0, 0);
-  const lunes = new Date(hoy); lunes.setDate(hoy.getDate() - (hoy.getDay() + 6) % 7);
-  return Array.from({ length: 56 }, (_, i) => {
-    const d = new Date(lunes); d.setDate(lunes.getDate() + i);
-    return { k: clave_(d), n: d.getDate(), mes: MESES[d.getMonth()].slice(0, 3), pasado: clave_(d) < clave_(hoy), primero: i === 0 || d.getDate() === 1 };
-  });
-}
-function calendario(pinta) {
-  return `<div class="cal">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}${semanas().map(d => {
-    const p = d.pasado ? { clase: 'pasado', nota: '' } : pinta(d.k);
-    const fiesta = datos.banda.miembros.some(m => m.cumple === d.k.slice(5));
-    return `<button data-hacer="dia" data-id="${d.k}" class="${p.clase}" ${d.pasado ? 'disabled' : ''} aria-label="${esc(nombreDia(d.k) + (p.dice ? ', ' + p.dice : ''))}">${d.primero ? `<i>${d.mes}</i>` : ''}<b>${d.n}</b><small>${fiesta ? '🎂' : ''}${p.nota}</small></button>`;
-  }).join('')}</div>`;
-}
-function resumenDia(k) {
-  const r = { libres: [], ratos: [], ocupados: [] };
-  (datos.libres || []).forEach(x => {
-    const m = datos.banda.miembros.find(y => y.id === x.id);
-    if (!m) return;
-    const v = x.dias[k];
-    if (!v) r.libres.push(m.nombre); else if (v.o) r.ocupados.push(m.nombre); else r.ratos.push({ nombre: m.nombre, d: v.d, h: v.h });
-  });
-  r.total = r.libres.length + r.ratos.length + r.ocupados.length;
-  r.puntos = r.libres.length + r.ratos.length / 2;
-  r.desde = r.ratos.map(x => x.d).sort().pop();
-  r.hasta = r.ratos.map(x => x.h).sort()[0];
-  return r;
-}
-const pestanas = (accionNombre, actual, lista) => `<div class="fila pestanas">${lista.map(([v, t]) => `<button class="crece ${actual === v ? 'elegido' : ''}" aria-pressed="${actual === v}" data-hacer="${accionNombre}" data-id="${v}">${t}</button>`).join('')}</div>`;
-function pantallaLibres() {
-  const cabeza = `<h2>¿Cuándo podemos?</h2>${pestanas('vistaLibres', vistaLibres, [['mios', 'Mis días'], ['grupo', 'El grupo']])}`;
-  if (vistaLibres === 'mios') {
-    const mios = misDias() || {};
-    return `${cabeza}${pestanas('modoLibres', modoLibres, [['rapido', 'Rápido'], ['detalle', 'Especificar']])}
-      <p class="suave">${modoLibres === 'rapido' ? 'Toca los días que NO puedas. Lo demás cuenta como libre.' : 'Toca un día para decir si puedes todo el día, nada o solo unas horas.'}</p>
-      ${calendario(k => {
-        const v = mios[k];
-        return !v ? { clase: '', nota: '', dice: 'libre' } : v.o ? { clase: 'ocupado', nota: '✕', dice: 'ocupado' } : { clase: 'rato', nota: v.d, dice: `libre de ${v.d} a ${v.h}` };
-      })}
-      ${misDias() ? '<p class="suave">Se guarda solo.</p>' : '<button class="principal ancho" data-hacer="todoLibre">No tengo ningún día ocupado</button>'}`;
-  }
-  const dichos = (datos.libres || []).map(x => x.id);
-  const faltan = datos.banda.miembros.filter(m => !dichos.includes(m.id)).map(m => m.nombre);
-  const mejores = !dichos.length ? [] : semanas().filter(d => !d.pasado).slice(0, 30).map(d => ({ k: d.k, r: resumenDia(d.k) }))
-    .filter(x => x.r.puntos > 0).sort((a, b) => b.r.puntos - a.r.puntos || a.k.localeCompare(b.k)).slice(0, 3);
-  const r = diaElegido && resumenDia(diaElegido);
-  return `${cabeza}<p class="suave">Han contestado ${dichos.length} de ${datos.banda.miembros.length}.${faltan.length ? ' Faltan: ' + esc(faltan.join(', ')) + '.' : ''}</p>
-    ${calendario(k => {
-      const x = resumenDia(k);
-      if (!x.total) return { clase: '', nota: '' };
-      const parte = x.puntos / x.total;
-      return { clase: (parte === 1 ? 'todos' : parte >= .6 ? 'muchos' : 'pocos') + (k === diaElegido ? ' marcado' : ''), nota: `${x.libres.length + x.ratos.length}/${x.total}`, dice: `pueden ${x.libres.length + x.ratos.length} de ${x.total}` };
-    })}
-    ${r ? `<div class="destacado"><b>${esc(nombreDia(diaElegido))}</b>
-      ${r.libres.length ? `<div>Libres: ${esc(r.libres.join(', '))}</div>` : ''}
-      ${r.ratos.map(x => `<div>${esc(x.nombre)}: de ${x.d} a ${x.h}</div>`).join('')}
-      ${r.ocupados.length ? `<div>No pueden: ${esc(r.ocupados.join(', '))}</div>` : ''}
-      ${r.ratos.length > 1 ? `<div class="suave">${r.desde < r.hasta ? `Coinciden de ${r.desde} a ${r.hasta}` : 'Sus horas no coinciden'}</div>` : ''}
-      <button class="principal ancho" data-hacer="quedadaDia">Crear quedada este día</button></div>` : '<p class="suave">Toca un día para ver quién puede.</p>'}
-    ${mejores.length ? '<h3>Mejores días</h3>' + mejores.map(x => `<button class="linea ancho" data-hacer="dia" data-id="${x.k}"><span class="crece"><b>${esc(nombreDia(x.k))}</b></span><span class="suave">${x.r.libres.length + x.r.ratos.length} de ${x.r.total}</span></button>`).join('') : ''}`;
-}
-// Se pinta al momento y se manda en orden
-function marcarDias(fechas, tipo, desde, hasta) {
-  datos.libres ||= [];
-  let x = datos.libres.find(y => y.id === datos.yo.id);
-  if (!x) datos.libres.push(x = { id: datos.yo.id, dias: {} });
-  fechas.forEach(f => {
-    if (tipo === 'ocupado') x.dias[f] = { o: 1 };
-    else if (tipo === 'rato') x.dias[f] = { d: desde, h: hasta };
-    else delete x.dias[f];
-  });
-  intentar(pintar);
-  colaDias = colaDias.then(() => api('guardarDias', { fechas, tipo, desde, hasta })).then(actualizar)
-    .catch(e => { aviso(e.message); actualizar(); });
-}
-function formularioDia(k) {
-  const v = (misDias() || {})[k] || {};
-  const tipo = v.o ? 'ocupado' : v.d ? 'rato' : 'libre';
-  const min = h => Number(h.slice(0, 2)) * 60 + Number(h.slice(3));
-  const desde = v.d || '17:00', hasta = v.h || '22:00';
-  const opcion = (valor, t) => `<label class="casilla"><input type="radio" name="estado" value="${valor}" ${tipo === valor ? 'checked' : ''}>${t}</label>`;
-  modal(`<h2>${esc(nombreDia(k))}</h2>
-    <form data-form="dia" data-id="${k}">
-      ${opcion('libre', 'Puedo todo el día')}${opcion('rato', 'Solo unas horas')}${opcion('ocupado', 'No puedo')}
-      <div class="horas-dia"><p>Puedo desde</p>${hueco('hora', 'hora:desde', { start: min(desde) }, 'pz-hora')}<input type="hidden" name="desde" value="${desde}">
-        <p>Hasta</p>${hueco('hora', 'hora:hasta', { start: min(hasta) }, 'pz-hora')}<input type="hidden" name="hasta" value="${hasta}"></div>
-      ${casilla(`Repetir cada ${fechaDe(k).toLocaleDateString('es-ES', { weekday: 'long' })} de las próximas semanas`, 'repetir', false)}
-      <button class="principal">Guardar</button>
-    </form>`);
 }
 
 async function pantallaInicio() {
@@ -1404,7 +1303,7 @@ const TITULOS = { inicio: 'WAYTilin', planes: 'Planes', recuerdos: 'Recuerdos', 
 const PRINCIPALES = ['inicio', 'planes', 'recuerdos', 'awards', 'banda'];
 const ENGRANAJE = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
 function cabecera() {
-  const dentro = !PRINCIPALES.includes(tab) ? 'volverSeccion' : planAbierto && tab === 'planes' ? 'volverPlanes' : verLibres && tab === 'planes' ? 'volverLibres' : albumAbierto && tab === 'recuerdos' ? 'volver' : galaAbierta && tab === 'awards' ? 'volverGalas' : '';
+  const dentro = !PRINCIPALES.includes(tab) ? 'volverSeccion' : planAbierto && tab === 'planes' ? 'volverPlanes' : albumAbierto && tab === 'recuerdos' ? 'volver' : galaAbierta && tab === 'awards' ? 'volverGalas' : '';
   return `<header class="arriba">
     ${dentro ? `<button class="icono" data-hacer="${dentro}" aria-label="Volver">‹</button>` : ''}
     <span class="titulo crece ${tab === 'inicio' ? 'marca' : ''}">${TITULOS[tab]}</span>
@@ -1428,7 +1327,7 @@ async function pintar() {
     : datos?.pendiente ? '<div class="acceso"><h1>Casi está</h1><p>El líder tiene que aceptarte.</p><button class="principal" data-hacer="reintentar">Comprobar</button> <button data-hacer="cerrarSesion">Cerrar sesión</button></div>'
     : !datos ? `<div class="acceso"><h1>WAYTilin</h1>${sinConexion()}</div>` : await pantallas[tab]();
   if (mio !== turno) return; // ya se ha cambiado de pantalla
-  const clave = [tab, planAbierto, albumAbierto, galaAbierta, verLibres, vistaLibres, sub, !!token].join('|');
+  const clave = [tab, planAbierto, albumAbierto, galaAbierta, sub, !!token].join('|');
   const poner = () => {
     // La transición pinta un instante después: si ya hay algo más nuevo, no se pisa
     if (mio !== turno) return;
@@ -1462,7 +1361,7 @@ async function pintar() {
 }
 // Cambiar de sección desde la barra de abajo
 function irA(k) {
-  tab = k; planAbierto = null; albumAbierto = null; galaAbierta = null; verLibres = false; eligiendo = null; guardado.set('tab', tab);
+  tab = k; planAbierto = null; albumAbierto = null; galaAbierta = null; eligiendo = null; guardado.set('tab', tab);
   intentar(pintar); actualizar();
 }
 
@@ -1474,30 +1373,6 @@ async function copiar(t) {
 }
 const botones = {
   ponerCumple: () => { tab = 'perfil'; intentar(pintar); },
-  abrirLibres: () => { verLibres = true; vistaLibres = 'mios'; diaElegido = null; intentar(pintar); },
-  volverLibres: () => { verLibres = false; intentar(pintar); },
-  vistaLibres: v => { vistaLibres = v; intentar(pintar); },
-  modoLibres: v => { modoLibres = v; intentar(pintar); },
-  todoLibre: () => marcarDias([], 'libre'),
-  dia: k => {
-    if (vistaLibres === 'grupo') { diaElegido = k; intentar(pintar); }
-    else if (modoLibres === 'detalle') formularioDia(k);
-    else marcarDias([k], (misDias() || {})[k] ? 'libre' : 'ocupado');
-  },
-  quedadaDia: () => formularioEvento({ tipo: 'quedada', inicio: new Date(`${diaElegido}T${resumenDia(diaElegido).desde || '18:00'}`).toISOString() }),
-  irChat: () => $('#chat')?.closest('.caja').scrollIntoView({ behavior: 'smooth', block: 'center' }),
-  nuevaGala: () => formularioGala(),
-  editarGala: () => formularioGala(galaVista),
-  verGala: id => { galaAbierta = id; galaVista = null; preguntaAbierta = null; intentar(pintar); },
-  abrirPregunta: id => { preguntaAbierta = preguntaAbierta === id ? null : id; intentar(pintar); },
-  masSeccion: () => ponerSeccion(),
-  masPregunta: (id, b) => ponerPregunta(b.closest('.b-seccion')),
-  masResultado: (id, b) => ponerResultado(b.closest('.b-pregunta')),
-  quitarBloque: (id, b) => {
-    const el = b.closest('.b-resultado, .b-pregunta, .b-seccion');
-    if (el.matches('.b-resultado') || confirmar('¿Quitar ' + (el.matches('.b-pregunta') ? 'esta pregunta' : 'esta sección con sus preguntas') + '?')) el.remove();
-  },
-  volverGalas: () => { galaAbierta = null; intentar(pintar); },
   estadoGala: estado => {
     const preguntas = { gala: '¿Empezar la gala? Las votaciones se cierran y ya no se puede volver atrás.', celebrada: '¿Terminar la gala?' };
     if (!preguntas[estado] || confirmar(preguntas[estado])) accion('estadoGala', { gala: galaAbierta, estado });
@@ -1702,13 +1577,6 @@ function borrarSeleccion(papelera) {
 }
 
 const formularios = {
-  dia: f => {
-    const k = f.dataset.id, tipo = f.estado.value, desde = f.desde.value, hasta = f.hasta.value;
-    if (tipo === 'rato' && desde >= hasta) return aviso('La hora de fin debe ser posterior a la de inicio');
-    const fechas = f.repetir.checked ? semanas().filter(d => !d.pasado && d.k >= k && fechaDe(d.k).getDay() === fechaDe(k).getDay()).map(d => d.k) : [k];
-    $('#modal').close();
-    marcarDias(fechas, tipo, desde, hasta);
-  },
   gala: f => intentar(async () => {
     const r = await api('guardarGala', { id: f.dataset.id, nombre: f.nombre.value, secciones: leerFormularioGala(), extras: f.extras.value,
       fecha: f.fecha.value ? new Date(f.fecha.value).toISOString() : '', celebrada: !!f.celebrada?.checked,
