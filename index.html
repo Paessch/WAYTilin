@@ -114,6 +114,23 @@
   .paso2 .nominados li:not(.gana) { opacity:.65; }
   .premio .hueco3d { height:220px; }
   [data-form=gala] textarea { width:100%; }
+  .par-cumple { display:flex; gap:8px; margin-bottom:10px; } .par-cumple select { flex:1; min-width:0; }
+  .cumple { display:flex; align-items:center; gap:10px; } .cumple b, .cumple .suave { display:block; }
+  .pestanas { flex-wrap:nowrap; margin:8px 0; } .pestanas .elegido { background:var(--boton); color:#fff; }
+  .cal { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin:10px 0; text-align:center; }
+  .cal > span { font-size:.75rem; color:var(--suave); }
+  .cal button { position:relative; min-width:0; min-height:50px; padding:12px 0 2px !important; border:1px solid var(--linea); border-radius:10px; background:none !important; display:flex; flex-direction:column; align-items:center; font-weight:400 !important; }
+  .cal i { position:absolute; top:1px; left:0; right:0; font-style:normal; font-size:.6rem; color:var(--suave); }
+  .cal small { font-size:.6rem; line-height:1.3; min-height:.8rem; }
+  .cal button.pasado { opacity:.3; }
+  .cal button.ocupado { background:#c62828 !important; border-color:#c62828; color:#fff; }
+  .cal button.rato { background:#f4b400 !important; border-color:#f4b400; color:#000; }
+  .cal button.todos { background:#1b7f3b !important; color:#fff; }
+  .cal button.muchos { background:#8fce9f !important; color:#000; }
+  .cal button.pocos { background:#f3b4b4 !important; color:#000; }
+  .cal button.marcado { outline:3px solid var(--boton); }
+  .cal .ocupado i, .cal .todos i { color:#fff; } .cal .rato i, .cal .muchos i, .cal .pocos i { color:#000; }
+  form:has([name=estado][value=libre]:checked) .horas-dia, form:has([name=estado][value=ocupado]:checked) .horas-dia { display:none; }
   .destacado { margin:14px 0; padding:14px; border:1.5px solid var(--boton); border-radius:14px; }
   .taldia { display:block; width:100%; text-align:left; background:none !important; padding:0 !important; border:0; margin-bottom:12px; }
   .tira { display:grid; grid-template-columns:repeat(3,1fr); gap:2px; margin-top:6px; } .tira img { width:100%; aspect-ratio:1; object-fit:cover; background:var(--hueco); }
@@ -222,6 +239,7 @@
   .tabla th, .tabla td { padding:4px 0; } .tabla .total > * { border-top:1px solid var(--linea); font-weight:700; }
   .portadaActual .portada { aspect-ratio:2/1; border-radius:12px; }
   .portadaActual button { margin:6px 0 12px; }
+  .alerta { border:2px solid #e8930c; border-radius:12px; padding:12px 14px; margin-bottom:14px; } .alerta p { margin:6px 0 0; } .alerta.grave { border-color:var(--rojo); } .alerta.grave strong { color:var(--rojo); }
   #donut { display:flex; justify-content:center; margin-bottom:14px; } #donut > div { width:100%; display:flex; justify-content:center; } #donut:empty { display:none; }
 
   /* ══ Budget donut ══════════════════════════════════════════
@@ -328,8 +346,8 @@
 <div id="menu" hidden></div>
 <dialog id="modal"></dialog>
 <div id="aviso" popover="manual"></div>
-<script src="intro.js?v=3"></script>
+<script src="intro.js?v=4"></script>
 <script src="piezas.js?v=3"></script>
-<script src="app.js?v=28"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>
