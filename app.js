@@ -1373,6 +1373,19 @@ async function copiar(t) {
 }
 const botones = {
   ponerCumple: () => { tab = 'perfil'; intentar(pintar); },
+  irChat: () => $('#chat')?.closest('.caja').scrollIntoView({ behavior: 'smooth', block: 'center' }),
+  nuevaGala: () => formularioGala(),
+  editarGala: () => formularioGala(galaVista),
+  verGala: id => { galaAbierta = id; galaVista = null; preguntaAbierta = null; intentar(pintar); },
+  abrirPregunta: id => { preguntaAbierta = preguntaAbierta === id ? null : id; intentar(pintar); },
+  masSeccion: () => ponerSeccion(),
+  masPregunta: (id, b) => ponerPregunta(b.closest('.b-seccion')),
+  masResultado: (id, b) => ponerResultado(b.closest('.b-pregunta')),
+  quitarBloque: (id, b) => {
+    const el = b.closest('.b-resultado, .b-pregunta, .b-seccion');
+    if (el.matches('.b-resultado') || confirmar('¿Quitar ' + (el.matches('.b-pregunta') ? 'esta pregunta' : 'esta sección con sus preguntas') + '?')) el.remove();
+  },
+  volverGalas: () => { galaAbierta = null; intentar(pintar); },
   estadoGala: estado => {
     const preguntas = { gala: '¿Empezar la gala? Las votaciones se cierran y ya no se puede volver atrás.', celebrada: '¿Terminar la gala?' };
     if (!preguntas[estado] || confirmar(preguntas[estado])) accion('estadoGala', { gala: galaAbierta, estado });
