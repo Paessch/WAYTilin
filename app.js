@@ -321,6 +321,7 @@ function pantallaPerfil() {
         <button class="principal">Cambiar contraseña</button>
       </form></details>
     ${cajaDiscord()}
+    ${datos.banda.lider === datos.yo.id ? '<button class="ancho" data-hacer="diagnostico">Diagnóstico</button>' : ''}
     ${datos.banda.editaCromos ? '<button class="principal" data-hacer="abrirEditor">Editor de Cromos</button>' : ''}
     ${cajaAvisos()}
     ${instalar ? '<button class="principal" data-hacer="instalar">Instalar en este móvil</button>' : ''}
@@ -1216,12 +1217,12 @@ navigator.serviceWorker?.addEventListener('message', ev => {
   else if (ev.data?.actualizar) actualizar();
 });
 
-const SECCIONES = [['albumes', 'Álbumes'], ['trofeos', 'Trofeos'], ['lab', 'Lab']];
+const SECCIONES = [['albumes', 'Álbumes'], ['trofeos', 'Trofeos'], ['lab', 'Lab'], ['cromos', 'Cromos']];
 async function pantallaRecuerdos() {
   const hechos = datos.eventos.filter(e => e.terminado).sort((a, b) => (b.inicio || '').localeCompare(a.inicio || ''));
   const e = hechos.find(x => x.id === albumAbierto);
   if (e) return pantallaAlbum(e);
-  const cuerpo = sub === 'trofeos' ? vitrina() : sub === 'lab' ? pantallaLab()
+  const cuerpo = sub === 'cromos' ? await pantallaCromos() : sub === 'trofeos' ? vitrina() : sub === 'lab' ? pantallaLab()
     : hechos.length ? `<div class="perfil-rejilla">${hechos.map(x => `<button data-hacer="album" data-id="${esc(x.id)}">
         ${x.portada ? `<img src="${esc(x.portada)}" alt="">` : x.foto ? `<img referrerpolicy="no-referrer" src="${miniaturaDrive(x.foto)}" alt="">` : ''}
         <span class="pie">${esc(x.nombre)}${sinRevelar(x) ? '<small>Sin revelar</small>' : ''}</span></button>`).join('')}</div>`
@@ -1454,6 +1455,7 @@ const botones = {
   darEditor: id => accion('editorCromos', { usuario: id, valor: true }),
   quitarEditor: id => accion('editorCromos', { usuario: id, valor: false }),
   abrirEditor: () => abrirEditor(),
+  diagnostico: () => verDiagnostico(),
   quitarControl: id => accion('controlador', { usuario: id, valor: false }),
   quitarPortada: () => { $('#vista [name=sinPortada]').value = '1'; $('#vista .portadaActual')?.remove(); },
   actualizarEspacio: () => { espacio = null; intentar(pintar); },
