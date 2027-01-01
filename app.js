@@ -1,4 +1,185 @@
 'use strict';
+// Editor de Cromos: capa propia, para que los repintados de la app no borren lo que se está escribiendo
+const RAREZAS = { com: 'Común', poco: 'Poco común', rara: 'Rara', epica: 'Épica', leg: 'Legendaria' };
+
+function capaEditor(html) {
+  let c = document.getElementById('editorCromos');
+  if (!c) {
+    c = document.body.appendChild(document.createElement('div'));
+    c.id = 'editorCromos';
+    c.style.cssText = 'position:fixed;inset:0;z-index:50;overflow:auto;background:#000;color:#fff;padding:calc(16px + env(safe-area-inset-top)) 16px 40px';
+  }
+  c.innerHTML = '<div style="max-width:420px;margin:auto;display:grid;gap:12px">' + html + '</div>';
+  return c;
+}
+
+async function abrirEditor() {
+  await intentar(async () => {
+    const { cartas } = await api('listarCromos');
+    const c = capaEditor(`<button data-x>Cerrar</button><h2>Editor de Cromos</h2><button class="principal" data-nueva>Nueva carta</button>
+      ${cartas.map((k, i) => `<button data-i="${i}">${esc(k.titulo)} · ${RAREZAS[k.rareza]}</button>`).join('')}`);
+    c.querySelector('[data-x]').onclick = () => c.remove();
+    c.querySelector('[data-nueva]').onclick = () => editarCarta();
+    c.querySelectorAll('[data-i]').forEach(b => b.onclick = () => editarCarta(cartas[b.dataset.i]));
+  });
+}
+
+const cargarFotoCromo = src => new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se puede leer esa imagen')); i.src = src; });
+
+async function editarCarta(k = { titulo: '', descripcion: '', rareza: 'com', marco: '#e5262b' }) {
+  let guardada = {};
+  if (k.id) guardada = await intentar(() => api('fotoCromo', { id: k.id }));
+  if (!guardada) return;
+  let foto = null, logo = guardada.logo || '', logoNuevo = false;
+  const c = capaEditor(`<button data-x>Volver</button><h2>${k.id ? 'Editar' : 'Nueva'} carta</h2>
+    <p role="note">⚠️ Las cartas serán visibles dentro de SkyVerso.</p>
+    <div id="carta" style="border:8px solid;border-radius:16px;padding:8px;width:240px;margin:auto;text-align:center;position:relative">
+      <canvas width="600" height="750" style="width:100%;display:block;border-radius:8px"></canvas>
+      <img id="logoVista" alt="" style="position:absolute;top:14px;right:14px;width:48px;height:48px;object-fit:contain">
+      <b></b><div></div><small></small></div>
+    <label>Foto <input type="file" accept="image/*" id="foto"></label>
+    <label>Zoom <input type="range" id="zoom" min="1" max="4" step="0.01" value="1"></label>
+    <label>Mover en horizontal <input type="range" id="px" min="0" max="1" step="0.01" value="0.5"></label>
+    <label>Mover en vertical <input type="range" id="py" min="0" max="1" step="0.01" value="0.5"></label>
+    <label>Título <input id="titulo" maxlength="40"></label>
+    <label>Descripción <textarea id="desc" maxlength="160"></textarea></label>
+    <label>Rareza <select id="rareza">${Object.entries(RAREZAS).map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>
+    <label>Color del marco <input type="color" id="marco"></label>
+    <label>Logo <input type="file" accept="image/*" id="logo"></label>
+    <button data-sinlogo>Quitar logo</button>
+    <p id="msg" role="status"></p><button class="principal" data-guardar>Guardar</button>`);
+  const q = s => c.querySelector(s), lienzo = q('canvas'), g = lienzo.getContext('2d');
+  q('#titulo').value = k.titulo; q('#desc').value = k.descripcion; q('#rareza').value = k.rareza; q('#marco').value = k.marco;
+
+  const vista = () => {
+    q('#carta').style.borderColor = q('#marco').value;
+    q('#carta b').textContent = q('#titulo').value || 'Título';
+    q('#carta div').textContent = q('#desc').value;
+    q('#carta small').textContent = RAREZAS[q('#rareza').value];
+    q('#logoVista').hidden = !logo;
+    if (logo) q('#logoVista').src = logo;
+  };
+  const dibujar = img => {
+    const e = Math.max(600 / img.width, 750 / img.height) * q('#zoom').value;
+    g.fillStyle = '#000'; g.fillRect(0, 0, 600, 750);
+    g.drawImage(img, (600 - img.width * e) * q('#px').value, (750 - img.height * e) * q('#py').value, img.width * e, img.height * e);
+  };
+  const leer = async input => {
+    const url = URL.createObjectURL(input.files[0]);
+    try { return await cargarFotoCromo(url); } finally { URL.revokeObjectURL(url); }
+  };
+  const fallar = e => { q('#msg').textContent = e.message; };
+
+  vista();
+  if (guardada.foto) cargarFotoCromo(guardada.foto).then(i => { if (!foto) g.drawImage(i, 0, 0); }).catch(fallar);
+  c.oninput = ev => { if (ev.target.type !== 'file') { vista(); if (foto) dibujar(foto); } };
+  q('#foto').onchange = () => leer(q('#foto')).then(i => { foto = i; dibujar(i); }).catch(fallar);
+  q('#logo').onchange = () => leer(q('#logo')).then(i => {
+    const e = Math.min(1, 160 / Math.max(i.width, i.height)), l = document.createElement('canvas');
+    l.width = Math.round(i.width * e); l.height = Math.round(i.height * e);
+    l.getContext('2d').drawImage(i, 0, 0, l.width, l.height);
+    logo = l.toDataURL('image/png'); logoNuevo = true; vista();
+  }).catch(fallar);
+  q('[data-sinlogo]').onclick = () => { logo = ''; logoNuevo = false; q('#logo').value = ''; vista(); };
+  q('[data-x]').onclick = () => abrirEditor();
+  q('[data-guardar]').onclick = async () => {
+    if (!foto && !guardada.foto) return fallar(new Error('Elige una foto'));
+    if (!confirm('La carta será visible dentro de SkyVerso. ¿Guardar?')) return;
+    q('[data-guardar]').disabled = true;
+    try {
+      await api('guardarCromo', { carta: { id: k.id, titulo: q('#titulo').value, descripcion: q('#desc').value, rareza: q('#rareza').value, marco: q('#marco').value,
+        foto: foto ? lienzo.toDataURL('image/jpeg', 0.82) : '', logo: logoNuevo ? logo : '', sinLogo: !logo } });
+      await abrirEditor();
+    } catch (e) { fallar(e); q('[data-guardar]').disabled = false; }
+  };
+}
+
+// Pestaña Cromos (copia del progreso de SkyVerso) y diagnóstico del líder
+let cromosVistos = null;
+async function pantallaCromos() {
+  const ir = '<a class="principal" target="_blank" rel="noopener" href="https://skyverso.vercel.app/">Ir a SkyVerso</a>';
+  if (!datos.yo.discord) return '<p class="suave vacio">Vincula tu Discord para ver tus cromos.</p><button class="principal" data-hacer="irPerfil">Vincular Discord</button>';
+  if (!cromosVistos || cromosVistos.de !== datos.yo.id || Date.now() - cromosVistos.en > 60000) {
+    try {
+      const r = await api('misCromos');
+      cromosVistos = { de: datos.yo.id, en: Date.now(), p: r.progreso, ticklin: r.ticklin || 0, cartas: r.cartas || [] };
+    }
+    catch (e) { return `<p class="suave vacio">${esc(e.message)}</p>${ir}`; }
+  }
+  const p = cromosVistos.p, quedadas = cajaQuedadas(cromosVistos);
+  if (!p) return quedadas + `<p class="suave vacio">Abre SkyVerso con tu Discord y espera unos segundos para traer tu progreso.</p>${ir}`;
+  const rarezas = { com: 'Común', poco: 'Poco común', rara: 'Rara', epica: 'Épica', leg: 'Legendaria' };
+  return ir + quedadas + p.ediciones.map(e => `<h2>${esc(e.nombre)} · ${e.cartas.length}/${Number(e.total)}</h2>${e.cartas.map(([n, r, c, img]) =>
+    `<div class="linea">${String(img || '').startsWith('https://skyverso.vercel.app/') ? `<img src="${esc(img)}" alt="" loading="lazy" style="width:48px;height:60px;object-fit:cover">` : ''}<span class="crece">${esc(n)}</span><small>${esc(rarezas[r] || r)}${c > 1 ? ' ×' + Number(c) : ''}</small></div>`).join('')}`).join('')
+    + `<p class="suave">Actualizado: ${esc(new Date(p.cuando).toLocaleString('es-ES'))}</p>`;
+}
+
+async function verDiagnostico() {
+  await intentar(async () => {
+    const d = (await api('diagnostico')).diag, p = d.puente || {};
+    const filas = [['Dirección del puente configurada', d.direccionPuente], ['Clave configurada', d.clave], ['El puente responde y acepta la clave', !!d.puente],
+      ['Discord vinculado', d.discord && p.vinculado], ['Tienes el rol de editor', d.editor], ['Almacén de fotos conectado', p.almacen], ['Copia de SkyVerso recibida', p.copia]];
+    const c = capaEditor(`<button data-x>Cerrar</button><h2>Diagnóstico</h2>${filas.map(([t, ok]) => `<div>${ok ? '✅' : '❌'} ${t}</div>`).join('')}
+      <div>Cartas guardadas: ${Number(p.cartas) || 0}</div><h2>Modo de pruebas</h2>
+      <button data-dar>Dar 1 Ticklin de prueba</button><button data-abrir>Abrir sobre de prueba</button><button data-borrar>Borrar pruebas</button><p role="status"></p>${d.error ? `<p>${esc(d.error)}</p>` : ''}`);
+    c.querySelector('[data-x]').onclick = () => c.remove();
+    const msg = t => { c.querySelector('[role=status]').textContent = t; };
+    c.querySelector('[data-dar]').onclick = () => intentar(async () => { await api('modoPrueba'); msg('Ticklin de prueba añadido'); });
+    c.querySelector('[data-borrar]').onclick = () => intentar(async () => { await api('modoPrueba', { borrar: true }); msg('Pruebas borradas'); });
+    c.querySelector('[data-abrir]').onclick = () => sobre(true);
+  });
+}
+
+// ---------- Quedadas, sobres y cartas ----------
+const fotosCartas = new Map();
+const tarjetaCromo = k => `<div data-carta="${esc(k.id)}" style="width:150px;border:5px solid ${/^#[0-9a-f]{6}$/i.test(k.marco) ? k.marco : '#888'};border-radius:12px;padding:6px;text-align:center">
+  <img data-foto alt="" style="width:100%;aspect-ratio:4/5;object-fit:cover"><img data-logo alt="" hidden style="width:32px;height:32px;object-fit:contain">
+  <b style="display:block">${esc(k.titulo)}</b><div>${esc(k.descripcion || '')}</div><small>${esc(RAREZAS[k.rareza] || '')}${k.veces > 1 ? ' ×' + Number(k.veces) : ''}</small></div>`;
+const rejilla = cartas => `<div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center">${cartas.map(tarjetaCromo).join('')}</div>`;
+
+async function ponerFotos() {
+  for (const t of document.querySelectorAll('[data-carta]')) {
+    const id = t.dataset.carta;
+    if (!fotosCartas.has(id)) fotosCartas.set(id, api('fotoMia', { id }).catch(() => { fotosCartas.delete(id); return {}; }));
+    fotosCartas.get(id).then(f => {
+      if (f.foto) t.querySelector('[data-foto]').src = f.foto;
+      if (f.logo) { const l = t.querySelector('[data-logo]'); l.src = f.logo; l.hidden = false; }
+    });
+  }
+}
+
+function cajaQuedadas(v) {
+  setTimeout(ponerFotos, 100);
+  const porMarcar = datos.eventos.filter(e => e.terminado && e.tipo !== 'reto' && (e.creador === datos.yo.id || datos.banda.lider === datos.yo.id));
+  return `<h2>Quedadas</h2><p>Ticklin: <b>${Number(v.ticklin)}</b></p>
+    ${v.ticklin > 0 ? '<button class="principal" onclick="sobre()">Abrir sobre (1 Ticklin)</button>' : ''}${rejilla(v.cartas)}
+    ${porMarcar.length ? `<details><summary>Marcar asistencia</summary>${porMarcar.map(e => `<button class="ancho" onclick="asistencia('${esc(e.id)}')">${esc(e.nombre)}${(e.asistieron || []).length ? ' ✓' : ''}</button>`).join('')}</details>` : ''}`;
+}
+
+async function sobre(test) {
+  await intentar(async () => {
+    const { salen } = await api('abrirSobre', { test: !!test });
+    const c = capaEditor(`<h2>${test ? 'Sobre de PRUEBA' : 'Tu sobre'}</h2>${rejilla(salen)}<button class="principal" data-x>Cerrar</button>`);
+    c.querySelector('[data-x]').onclick = () => { c.remove(); cromosVistos = null; intentar(pintar); };
+    ponerFotos();
+  });
+}
+
+function asistencia(id) {
+  const e = datos.eventos.find(x => x.id === id);
+  const c = capaEditor(`<h2>¿Quién asistió?</h2><p>${esc(e.nombre)}. Con 5 o más, cada uno recibe 1 Ticklin. Marcarlo no se puede deshacer.</p>
+    ${datos.banda.miembros.map(m => `<label><input type="checkbox" value="${esc(m.id)}" ${(e.asistieron || []).includes(m.id) ? 'checked' : ''}> ${esc(m.nombre)}</label>`).join('')}
+    <button class="principal" data-ok>Guardar</button><button data-x>Cancelar</button>`);
+  c.querySelector('[data-x]').onclick = () => c.remove();
+  c.querySelector('[data-ok]').onclick = () => intentar(async () => {
+    const asistentes = [...c.querySelectorAll('input:checked')].map(i => i.value);
+    const { premiados } = await api('marcarAsistencia', { evento: id, asistentes });
+    e.asistieron = asistentes; cromosVistos = null; c.remove();
+    aviso(premiados ? `${premiados} Ticklin repartidos` : 'Asistencia guardada sin Ticklin nuevos'); pintar();
+  });
+}
+
+'use strict';
 const $ = s => document.querySelector(s);
 const guardado = {
   get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
