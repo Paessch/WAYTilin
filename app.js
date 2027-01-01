@@ -95,7 +95,7 @@ async function api(accion, extra) {
   }
 }
 function olvidar() {
-  dejarAvisos(); espacio = null; token = ''; datos = null; planAbierto = null; albumAbierto = null; eligiendo = null; modo = 'entrar'; tab = 'inicio';
+  dejarAvisos(); espacio = null; token = ''; datos = null; paseDiscord = ''; planAbierto = null; albumAbierto = null; eligiendo = null; modo = 'entrar'; tab = 'inicio';
   guardado.set('datos', ''); vistas.clear();
   guardado.set('token3', '');
   $('#modal').close(); cerrarPagina();
@@ -295,6 +295,15 @@ function formularioServidor() {
     <p class="suave">Es la dirección de Apps Script. Te la da el líder y solo se pide una vez en este móvil.</p>
     <button class="principal">Guardar</button></form>`;
 }
+let paseDiscord = '';
+function cajaDiscord() {
+  const d = datos.yo.discord;
+  if (d) return `<div class="bloque"><p>Discord vinculado: <b>${esc(d)}</b></p><button class="ancho" data-hacer="desvincularDiscord">Desvincular</button></div>`;
+  return `<div class="bloque">${paseDiscord
+    ? `<a class="principal" target="_blank" rel="noopener" href="https://skyverso.vercel.app/vincular.html#pase=${paseDiscord}">1. Abrir SkyVerso</a><button class="ancho" data-hacer="comprobarDiscord">2. Comprobar vinculación</button>`
+    : '<button class="principal" data-hacer="vincularDiscord">Vincular Discord</button>'}</div>`;
+}
+
 function pantallaPerfil() {
   const y = datos.yo;
   return `<form data-form="perfil" class="bloque">
@@ -311,6 +320,7 @@ function pantallaPerfil() {
         ${campo('Contraseña nueva', 'nueva', '', { required: true, minLength: 6, autoComplete: 'new-password' }, 'password')}
         <button class="principal">Cambiar contraseña</button>
       </form></details>
+    ${cajaDiscord()}
     ${cajaAvisos()}
     ${instalar ? '<button class="principal" data-hacer="instalar">Instalar en este móvil</button>' : ''}
     <button class="ancho" data-hacer="cambiarServidor">Cambiar servidor</button>
@@ -1416,6 +1426,22 @@ const botones = {
   copiarInvitacion: () => copiar(`${location.origin}${location.pathname}#servidor=${idScript}`),
   copiarServidor: () => copiar(urlDe(idScript)),
   cambiarModo: () => { modo = modo === 'entrar' ? 'registrar' : 'entrar'; pintar(); },
+  vincularDiscord: () => intentar(async () => { paseDiscord = (await api('crearPase')).pase; setTimeout(() => { paseDiscord = ''; }, 300000); pintar(); }),
+  comprobarDiscord: () => intentar(async () => {
+    const { pendiente } = await api('pendienteDiscord');
+    if (!pendiente) throw new Error('Todavía no hay respuesta. Termina el paso 1 en SkyVerso');
+    cargando(false);
+    if (!await confirmar(`¿Es tu Discord @${pendiente.nombre}?`)) return;
+    cargando(true);
+    datos.yo.discord = (await api('confirmarDiscord', { discord: pendiente.discord })).discord;
+    paseDiscord = '';
+    pintar();
+  }),
+  desvincularDiscord: async () => await confirmar('¿Desvincular tu Discord?') && intentar(async () => {
+    await api('desvincularDiscord');
+    datos.yo.discord = '';
+    pintar();
+  }),
   cerrarSesion: () => confirmar('¿Cerrar sesión en este móvil?') && intentar(async () => {
     try { if (suscripcion) await pedir('desuscribir', { token, endpoint: suscripcion.endpoint }); } catch (e) {}
     try { await pedir('salir', { token }); } catch (e) {}
