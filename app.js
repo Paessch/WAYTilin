@@ -321,6 +321,7 @@ function pantallaPerfil() {
         <button class="principal">Cambiar contraseña</button>
       </form></details>
     ${cajaDiscord()}
+    ${datos.banda.editaCromos ? '<button class="principal" data-hacer="abrirEditor">Editor de Cromos</button>' : ''}
     ${cajaAvisos()}
     ${instalar ? '<button class="principal" data-hacer="instalar">Instalar en este móvil</button>' : ''}
     <button class="ancho" data-hacer="cambiarServidor">Cambiar servidor</button>
@@ -344,7 +345,8 @@ function pantallaBanda() {
     <h2>Miembros</h2>
     ${b.miembros.map(m => {
       const esGestor = b.gestores.includes(m.id), otro = m.id !== datos.yo.id;
-      const acciones = (lider && otro ? `<button data-hacer="${esGestor ? 'quitarPermiso' : 'darPermiso'}" data-id="${esc(m.id)}">${esGestor ? 'Quitar permisos' : 'Dar permisos'}</button><button data-hacer="ceder" data-id="${esc(m.id)}">Hacer líder</button><button data-hacer="${b.controladores.includes(m.id) ? 'quitarControl' : 'darControl'}" data-id="${esc(m.id)}">${b.controladores.includes(m.id) ? 'Quitar Controlador' : 'Dar Controlador'}</button>` : '')
+      const acciones = (lider && !otro ? `<button data-hacer="${b.editores.includes(m.id) ? 'quitarEditor' : 'darEditor'}" data-id="${esc(m.id)}">${b.editores.includes(m.id) ? 'Quitar Editor de Cromos' : 'Hacerme Editor de Cromos'}</button>` : '')
+        + (lider && otro ? `<button data-hacer="${esGestor ? 'quitarPermiso' : 'darPermiso'}" data-id="${esc(m.id)}">${esGestor ? 'Quitar permisos' : 'Dar permisos'}</button><button data-hacer="ceder" data-id="${esc(m.id)}">Hacer líder</button><button data-hacer="${b.editores.includes(m.id) ? 'quitarEditor' : 'darEditor'}" data-id="${esc(m.id)}">${b.editores.includes(m.id) ? 'Quitar Editor de Cromos' : 'Hacer Editor de Cromos'}</button><button data-hacer="${b.controladores.includes(m.id) ? 'quitarControl' : 'darControl'}" data-id="${esc(m.id)}">${b.controladores.includes(m.id) ? 'Quitar Controlador' : 'Dar Controlador'}</button>` : '')
         + (gestor && otro && m.id !== b.lider && (lider || !esGestor) ? `<button class="peligro" data-hacer="expulsar" data-id="${esc(m.id)}">Expulsar y vetar</button>` : '');
       return `<div class="linea miembro">${avatar(m)}
       <div class="crece"><b>${esc(m.nombre)}</b> ${m.id === b.lider ? '<span class="etiqueta">Líder</span>' : esGestor ? '<span class="etiqueta">Gestor</span>' : ''}<div class="suave">${esc(m.apodo)}</div></div>
@@ -1449,6 +1451,9 @@ const botones = {
   }),
   instalar: async () => { const aviso = instalar; instalar = null; await aviso.prompt(); intentar(pintar); },
   darControl: id => confirmar('Podrá ver el espacio del Drive y cambiar la imagen del grupo. ¿Seguir?') && accion('controlador', { usuario: id, valor: true }),
+  darEditor: id => accion('editorCromos', { usuario: id, valor: true }),
+  quitarEditor: id => accion('editorCromos', { usuario: id, valor: false }),
+  abrirEditor: () => abrirEditor(),
   quitarControl: id => accion('controlador', { usuario: id, valor: false }),
   quitarPortada: () => { $('#vista [name=sinPortada]').value = '1'; $('#vista .portadaActual')?.remove(); },
   actualizarEspacio: () => { espacio = null; intentar(pintar); },
