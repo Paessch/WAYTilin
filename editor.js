@@ -23,7 +23,7 @@ async function abrirEditor() {
   });
 }
 
-const cargarImagen = src => new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se puede leer esa imagen')); i.src = src; });
+const cargarFotoCromo = src => new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se puede leer esa imagen')); i.src = src; });
 
 async function editarCarta(k = { titulo: '', descripcion: '', rareza: 'com', marco: '#e5262b' }) {
   let guardada = {};
@@ -65,12 +65,12 @@ async function editarCarta(k = { titulo: '', descripcion: '', rareza: 'com', mar
   };
   const leer = async input => {
     const url = URL.createObjectURL(input.files[0]);
-    try { return await cargarImagen(url); } finally { URL.revokeObjectURL(url); }
+    try { return await cargarFotoCromo(url); } finally { URL.revokeObjectURL(url); }
   };
   const fallar = e => { q('#msg').textContent = e.message; };
 
   vista();
-  if (guardada.foto) cargarImagen(guardada.foto).then(i => { if (!foto) g.drawImage(i, 0, 0); }).catch(fallar);
+  if (guardada.foto) cargarFotoCromo(guardada.foto).then(i => { if (!foto) g.drawImage(i, 0, 0); }).catch(fallar);
   c.oninput = ev => { if (ev.target.type !== 'file') { vista(); if (foto) dibujar(foto); } };
   q('#foto').onchange = () => leer(q('#foto')).then(i => { foto = i; dibujar(i); }).catch(fallar);
   q('#logo').onchange = () => leer(q('#logo')).then(i => {
